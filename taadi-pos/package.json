@@ -1,0 +1,41 @@
+{
+  "name": "taadi-pos",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "TaadiPOS - offline-first point of sale for busy shops in Takoradi, Ghana. React + Supabase + Cloudflare Workers (cf CLI).",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc -b --noEmit",
+    "deploy": "cf deploy --secrets-file secrets.local.env",
+    "deploy:win": "npx.cmd --yes node@22 node_modules/cf/bin/cf deploy --secrets-file secrets.local.env"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.109.0",
+    "clsx": "^2.1.1",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^1.1.7",
+    "lucide-react": "^1.83.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.6",
+    "@cloudflare/workers-types": "^5.20261128.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/w3c-web-serial": "^1.0.9",
+    "@types/w3c-web-usb": "^1.0.14",
+    "@types/web-bluetooth": "^0.0.22",
+    "@vitejs/plugin-react": "^5.2.0",
+    "cf": "1.0.0-rc.6",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

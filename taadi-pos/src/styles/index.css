@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+/* TaadiPOS design tokens — inspired by Takoradi: harbour navy, sea teal, kente gold, sunset coral */
+@theme {
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --color-navy-50: #eef4fa;
+  --color-navy-100: #d6e3f0;
+  --color-navy-200: #aec6de;
+  --color-navy-300: #7fa3c6;
+  --color-navy-400: #4f7ca8;
+  --color-navy-500: #2f5d8a;
+  --color-navy-600: #1f4770;
+  --color-navy-700: #163757;
+  --color-navy-800: #102a44;
+  --color-navy-900: #0b1f33;
+  --color-navy-950: #061423;
+
+  --color-sea-50: #effcf9;
+  --color-sea-100: #c9f5ec;
+  --color-sea-200: #95eadb;
+  --color-sea-300: #5dd8c6;
+  --color-sea-400: #2dbfae;
+  --color-sea-500: #14a394;
+  --color-sea-600: #0d8379;
+  --color-sea-700: #0f6962;
+  --color-sea-800: #11534f;
+  --color-sea-900: #124542;
+
+  --color-gold-50: #fffaeb;
+  --color-gold-100: #fff0c2;
+  --color-gold-200: #ffe08a;
+  --color-gold-300: #ffcc4d;
+  --color-gold-400: #f5b700;
+  --color-gold-500: #db9a00;
+  --color-gold-600: #b37500;
+
+  --color-coral-50: #fff3f0;
+  --color-coral-100: #ffe1d9;
+  --color-coral-400: #ff8a6b;
+  --color-coral-500: #ff6b4a;
+  --color-coral-600: #e84e2d;
+  --color-coral-700: #c23a1d;
+
+  --shadow-soft: 0 1px 2px rgb(11 31 51 / 0.05), 0 4px 16px -4px rgb(11 31 51 / 0.08);
+  --shadow-lift: 0 2px 4px rgb(11 31 51 / 0.06), 0 12px 32px -8px rgb(11 31 51 / 0.18);
+  --shadow-glow: 0 10px 30px -10px rgb(20 163 148 / 0.55);
+
+  --animate-pop: pop 0.18s ease-out;
+  --animate-slide-up: slide-up 0.22s ease-out;
+  --animate-fade: fade 0.2s ease-out;
+}
+
+@keyframes pop { from { transform: scale(0.96); opacity: 0.6 } to { transform: scale(1); opacity: 1 } }
+@keyframes slide-up { from { transform: translateY(12px); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { @apply bg-[#F3F6F9] text-navy-900 antialiased; font-feature-settings: "cv11", "ss01"; }
+  h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.02em; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  ::selection { background: var(--color-sea-200); }
+}
+
+@layer components {
+  .card { @apply bg-white rounded-2xl border border-navy-100/70 shadow-[var(--shadow-soft)]; }
+  .input {
+    @apply w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-[15px] text-navy-900 placeholder:text-navy-300
+      outline-none transition focus:border-sea-400 focus:ring-4 focus:ring-sea-100;
+  }
+  .label { @apply mb-1.5 block text-[13px] font-semibold text-navy-600; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold; }
+  .scrollbar-thin { scrollbar-width: thin; scrollbar-color: var(--color-navy-200) transparent; }
+  .tabular { font-variant-numeric: tabular-nums; }
+  .bg-ocean {
+    background:
+      radial-gradient(1200px 500px at 85% -10%, rgb(20 163 148 / 0.35), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgb(245 183 0 / 0.18), transparent 60%),
+      linear-gradient(160deg, #0b1f33 0%, #061423 100%);
+  }
+  .kente {
+    background-image: repeating-linear-gradient(90deg, #f5b700 0 14px, #14a394 14px 28px, #ff6b4a 28px 36px, #0b1f33 36px 44px);
+  }
+}

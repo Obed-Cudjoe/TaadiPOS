@@ -1,0 +1,28 @@
+/**
+ * Cloudflare config for the `cf` CLI (replaces wrangler.toml).
+ *
+ *   Deploy (Windows):  npx.cmd --yes node@22 node_modules/cf/bin/cf deploy --secrets-file secrets.local.env
+ *
+ * `cf deploy` runs `vite build` (via @cloudflare/vite-plugin), then uploads the Worker + the
+ * React app as static assets. Secrets come from secrets.local.env (never committed).
+ */
+import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "taadi-pos",
+    compatibilityDate: "2026-11-01",
+    entrypoint: "./worker/index.ts",
+    assets: {
+      // React Router handles /app, /app/owner, /admin … in the browser.
+      notFoundHandling: "single-page-application",
+      // Only API calls run the Worker; every other file is served directly from the edge (fast + free).
+      runWorkerFirst: ["/api/*"],
+    },
+    env: {
+      ASSETS: bindings.assets(),
+      SUPABASE_URL: bindings.secret(),
+      SUPABASE_SERVICE_ROLE_KEY: bindings.secret(),
+    },
+  },
+});

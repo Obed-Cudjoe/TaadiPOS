@@ -1,0 +1,258 @@
+import { useMemo, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import clsx from "clsx";
+import { AlertTriangle, Boxes, PackagePlus, Pencil, Plus, Search, Tags, Download, Wallet } from "lucide-react";
+import { db, type Product } from "../../db/db";
+import { adjustStock, saveCategory, saveProduct } from "../../db/actions";
+import { useSession } from "../../lib/session";
+import { cedi, fmtDateTime } from "../../lib/format";
+import { Badge, Button, Empty, Field, Modal, PageHeader, Stat, useToast } from "../../components/ui";
+
+const COLORS = ["#0EA5E9", "#F59E0B", "#84CC16", "#A855F7", "#14B8A6", "#F43F5E", "#EC4899", "#6366F1", "#F97316", "#64748B"];
+
+export default function Products() {
+  const products = useLiveQuery(() => db.products.orderBy("name").toArray(), []) ?? [];
+  const categories = useLiveQuery(() => db.categories.orderBy("sort").filter((c) => !c.deleted).toArray(), []) ?? [];
+  const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<"all" | "low" | "out" | string>("all");
+  const [edit, setEdit] = useState<Product | "new" | null>(null);
+  const [restock, setRestock] = useState<Product | null>(null);
+  const [catsOpen, setCatsOpen] = useState(false);
+
+  const rows = products.filter((p) =>
+    (filter === "all" || (filter === "low" ? p.stock > 0 && p.stock <= p.low_stock : filter === "out" ? p.stock <= 0 : p.category_id === filter)) &&
+    (!q || p.name.toLowerCase().includes(q.toLowerCase()) || (p.barcode ?? "").includes(q)));
+
+  const stockValue = products.reduce((s, p) => s + Math.max(0, p.stock) * p.cost, 0);
+  const retailValue = products.reduce((s, p) => s + Math.max(0, p.stock) * p.price, 0);
+  const low = products.filter((p) => p.stock > 0 && p.stock <= p.low_stock).length;
+  const out = products.filter((p) => p.stock <= 0).length;
+
+  const exportCsv = () => {
+    const head = "Name,Barcode,Category,Price,Cost,Stock,Unit\n";
+    const body = products.map((p) => [p.name, p.barcode ?? "", catMap.get(p.category_id ?? "")?.name ?? "", p.price, p.cost, p.stock, p.unit].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([head + body], { type: "text/csv" }));
+    a.download = `taadipos-stock-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl p-4 lg:p-8">
+      <PageHeader title="Products & stock" subtitle={`${products.length} products in ${categories.length} categories`}
+        actions={<>
+          <Button variant="outline" onClick={exportCsv}><Download className="size-4" /> Export</Button>
+          <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags className="size-4" /> Categories</Button>
+          <Button onClick={() => setEdit("new")}><Plus className="size-4" /> Add product</Button>
+        </>} />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Stock value (cost)" value={cedi(stockValue)} icon={<Wallet className="size-5" />} />
+        <Stat label="Stock value (selling)" value={cedi(retailValue)} sub={`Potential profit ${cedi(retailValue - stockValue)}`} icon={<Boxes className="size-5" />} tone="navy" />
+        <button onClick={() => setFilter("low")} className="text-left"><Stat label="Running low" value={low} sub="Tap to see" icon={<AlertTriangle className="size-5" />} tone="gold" /></button>
+        <button onClick={() => setFilter("out")} className="text-left"><Stat label="Out of stock" value={out} sub="Tap to see" icon={<AlertTriangle className="size-5" />} tone="coral" /></button>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="flex flex-wrap items-center gap-3 border-b border-navy-100 p-4">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-navy-300" />
+            <input className="input pl-9" placeholder="Search name or barcode…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <select className="input w-auto" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="all">All products</option>
+            <option value="low">Running low</option>
+            <option value="out">Out of stock</option>
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </div>
+        {rows.length === 0 ? <Empty icon={<PackagePlus className="size-7" />} title="No products here" text="Add your first product or change the filter." action={<Button onClick={() => setEdit("new")}><Plus className="size-4" /> Add product</Button>} /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="bg-navy-50/60 text-left text-xs font-bold uppercase tracking-wider text-navy-400">
+                <tr><th className="px-4 py-3">Product</th><th className="px-4 py-3">Category</th><th className="px-4 py-3 text-right">Price</th><th className="px-4 py-3 text-right">Cost</th><th className="px-4 py-3 text-right">Margin</th><th className="px-4 py-3 text-right">Stock</th><th className="px-4 py-3" /></tr>
+              </thead>
+              <tbody className="divide-y divide-navy-50">
+                {rows.map((p) => {
+                  const c = catMap.get(p.category_id ?? "");
+                  const margin = p.price > 0 ? ((p.price - p.cost) / p.price) * 100 : 0;
+                  return (
+                    <tr key={p.id} className={clsx("hover:bg-navy-50/40", !p.active && "opacity-50")}>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-navy-800">{p.name}</div>
+                        <div className="font-mono text-xs text-navy-400">{p.barcode || "no barcode"}</div>
+                      </td>
+                      <td className="px-4 py-3">{c && <span className="chip" style={{ background: `${c.color}1A`, color: c.color }}>{c.name}</span>}</td>
+                      <td className="px-4 py-3 text-right font-semibold tabular">{cedi(p.price)}</td>
+                      <td className="px-4 py-3 text-right tabular text-navy-500">{cedi(p.cost)}</td>
+                      <td className="px-4 py-3 text-right tabular"><span className={margin < 10 ? "text-coral-600" : "text-emerald-600"}>{margin.toFixed(0)}%</span></td>
+                      <td className="px-4 py-3 text-right">
+                        <Badge tone={p.stock <= 0 ? "coral" : p.stock <= p.low_stock ? "gold" : "slate"}>{p.stock} {p.unit}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="soft" onClick={() => setRestock(p)}><PackagePlus className="size-4" /> Stock</Button>
+                          <Button size="sm" variant="ghost" onClick={() => setEdit(p)}><Pencil className="size-4" /></Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <ProductModal product={edit} onClose={() => setEdit(null)} categories={categories} />
+      <RestockModal product={restock} onClose={() => setRestock(null)} />
+      <CategoriesModal open={catsOpen} onClose={() => setCatsOpen(false)} />
+    </div>
+  );
+}
+
+function ProductModal({ product, onClose, categories }: { product: Product | "new" | null; onClose: () => void; categories: { id: string; name: string }[] }) {
+  const { shop, staff } = useSession();
+  const toast = useToast();
+  const isNew = product === "new";
+  const p = product && product !== "new" ? product : null;
+  const [form, setForm] = useState<Record<string, string | boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const key = product === null ? "none" : isNew ? "new" : p!.id;
+  const [lastKey, setLastKey] = useState("");
+  if (key !== lastKey) {
+    setLastKey(key);
+    setErr("");
+    setForm(p ? { name: p.name, barcode: p.barcode ?? "", category_id: p.category_id ?? "", price: String(p.price), cost: String(p.cost), low_stock: String(p.low_stock), unit: p.unit, active: p.active }
+      : { name: "", barcode: "", category_id: categories[0]?.id ?? "", price: "", cost: "", low_stock: "5", unit: "pc", opening: "", active: true });
+  }
+  const f = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((x) => ({ ...x, [k]: e.target.value }));
+  const save = async () => {
+    if (!String(form.name).trim()) return setErr("Enter a product name");
+    if (!(Number(form.price) > 0)) return setErr("Enter a selling price");
+    setBusy(true);
+    try {
+      await saveProduct({ id: p?.id, shop_id: shop!.id, name: String(form.name), barcode: String(form.barcode), category_id: String(form.category_id) || null,
+        price: Number(form.price), cost: Number(form.cost || 0), low_stock: Number(form.low_stock || 0), unit: String(form.unit), active: Boolean(form.active) }, Number(form.opening || 0), staff?.name);
+      toast(isNew ? "Product added" : "Product saved");
+      onClose();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Modal open={!!product} onClose={onClose} title={isNew ? "Add product" : "Edit product"} subtitle="Tip: click the barcode box and scan the item with your scanner."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save product</Button></>}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field className="sm:col-span-2" label="Product name" value={String(form.name ?? "")} onChange={f("name")} placeholder="e.g. Milo Tin 400g" autoFocus />
+        <div>
+          <Field label="Barcode" value={String(form.barcode ?? "")} onChange={f("barcode")} placeholder="Scan or type" className="font-mono"
+            onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+          {!form.barcode && (
+            <button type="button" className="mt-1 text-xs font-semibold text-sea-600 hover:underline"
+              onClick={() => setForm({ ...form, barcode: makeEan13() })}>
+              No barcode? Generate one for a printed label
+            </button>
+          )}
+        </div>
+        <label className="block"><span className="label">Category</span>
+          <select className="input" value={String(form.category_id ?? "")} onChange={f("category_id")}>
+            <option value="">— None —</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+        <Field label="Selling price (GH₵)" inputMode="decimal" value={String(form.price ?? "")} onChange={f("price")} placeholder="0.00" />
+        <Field label="Cost price (GH₵)" inputMode="decimal" value={String(form.cost ?? "")} onChange={f("cost")} placeholder="0.00" hint="What you paid the supplier" />
+        {isNew && <Field label="Opening stock" inputMode="decimal" value={String(form.opening ?? "")} onChange={f("opening")} placeholder="0" />}
+        <Field label="Low-stock alert at" inputMode="decimal" value={String(form.low_stock ?? "")} onChange={f("low_stock")} />
+        <label className="block"><span className="label">Unit</span>
+          <select className="input" value={String(form.unit ?? "pc")} onChange={f("unit")}>
+            {["pc", "btl", "can", "tin", "pack", "bag", "box", "sachet", "card", "kg", "litre", "dozen", "crate", "yard"].map((u) => <option key={u}>{u}</option>)}
+          </select>
+        </label>
+        {!isNew && (
+          <label className="flex items-center gap-2 text-sm font-semibold text-navy-700 sm:col-span-2">
+            <input type="checkbox" checked={Boolean(form.active)} onChange={(e) => setForm((x) => ({ ...x, active: e.target.checked }))} className="size-4 accent-sea-500" />
+            Show on the Sell screen (untick to hide discontinued items)
+          </label>
+        )}
+      </div>
+      {err && <p className="mt-4 rounded-xl bg-coral-50 p-3 text-sm font-medium text-coral-700">{err}</p>}
+    </Modal>
+  );
+}
+
+function RestockModal({ product, onClose }: { product: Product | null; onClose: () => void }) {
+  const { staff } = useSession();
+  const toast = useToast();
+  const [qty, setQty] = useState("");
+  const [mode, setMode] = useState<"restock" | "adjust">("restock");
+  const [note, setNote] = useState("");
+  const history = useLiveQuery(async () => (product ? (await db.stockMoves.where("product_id").equals(product.id).reverse().sortBy("created_at")).slice(0, 8) : []), [product?.id]) ?? [];
+  if (!product) return null;
+  const n = Number(qty || 0);
+  const delta = mode === "restock" ? n : n - product.stock;
+  return (
+    <Modal open onClose={() => { setQty(""); setNote(""); onClose(); }} title={product.name} subtitle={`In stock now: ${product.stock} ${product.unit}`}
+      footer={<Button disabled={!qty || delta === 0} onClick={async () => {
+        await adjustStock(product.id, delta, mode, staff?.name ?? "", note || (mode === "restock" ? "Supplier delivery" : "Stock count"));
+        toast(`Stock updated: ${product.stock + delta} ${product.unit}`); setQty(""); setNote(""); onClose();
+      }}>{mode === "restock" ? `Add ${n || 0} ${product.unit}` : `Set stock to ${n || 0}`}</Button>}>
+      <div className="mb-4 inline-flex rounded-xl bg-navy-50 p-1">
+        {(["restock", "adjust"] as const).map((m) => (
+          <button key={m} onClick={() => setMode(m)} className={clsx("rounded-lg px-3.5 py-1.5 text-sm font-semibold", mode === m ? "bg-white shadow-sm" : "text-navy-500")}>
+            {m === "restock" ? "Received goods (+)" : "Stock count (set)"}
+          </button>
+        ))}
+      </div>
+      <Field autoFocus label={mode === "restock" ? "Quantity received" : "Actual quantity counted on shelf"} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.-]/g, ""))} />
+      <Field className="mt-3" label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. From Melcom wholesale, invoice 233" />
+      {history.length > 0 && (
+        <div className="mt-5">
+          <p className="mb-2 text-xs font-bold uppercase tracking-wider text-navy-400">Recent movements</p>
+          <ul className="divide-y divide-navy-50 text-sm">
+            {history.map((m) => (
+              <li key={m.id} className="flex justify-between py-1.5">
+                <span className="text-navy-500">{fmtDateTime(m.created_at)} · {m.reason}{m.staff_name ? ` · ${m.staff_name}` : ""}</span>
+                <span className={clsx("font-bold tabular", m.qty_change > 0 ? "text-emerald-600" : "text-coral-600")}>{m.qty_change > 0 ? "+" : ""}{m.qty_change}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { shop } = useSession();
+  const cats = useLiveQuery(() => db.categories.orderBy("sort").filter((c) => !c.deleted).toArray(), []) ?? [];
+  const [name, setName] = useState("");
+  const [color, setColor] = useState(COLORS[0]!);
+  return (
+    <Modal open={open} onClose={onClose} title="Categories" subtitle="Group products so cashiers find them fast.">
+      <div className="flex gap-2">
+        <input className="input" placeholder="New category name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Button disabled={!name.trim()} onClick={async () => { await saveCategory({ shop_id: shop!.id, name, color }); setName(""); }}><Plus className="size-4" /></Button>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {COLORS.map((c) => <button key={c} onClick={() => setColor(c)} className={clsx("size-7 rounded-full ring-offset-2", color === c && "ring-2 ring-navy-900")} style={{ background: c }} />)}
+      </div>
+      <ul className="mt-5 divide-y divide-navy-50">
+        {cats.map((c) => (
+          <li key={c.id} className="flex items-center gap-3 py-2.5">
+            <span className="size-3.5 rounded-full" style={{ background: c.color }} />
+            <span className="flex-1 font-semibold">{c.name}</span>
+            <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Remove category "${c.name}"? Products stay but lose this category.`)) void saveCategory({ ...c, deleted: true }); }}>Remove</Button>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+
+/** Creates a valid in-store EAN-13 (prefix 2…, reserved for shop-internal codes) for loose items. */
+function makeEan13() {
+  const d = ("2" + String(Date.now()).slice(-8) + String(Math.floor(Math.random() * 1000)).padStart(3, "0")).split("").map(Number);
+  const sum = d.reduce((a, n, i) => a + n * (i % 2 ? 3 : 1), 0);
+  return d.join("") + ((10 - (sum % 10)) % 10);
+}

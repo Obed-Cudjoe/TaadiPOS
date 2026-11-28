@@ -1,0 +1,82 @@
+import { lazy, Suspense, type ReactNode } from "react";
+import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { useSession } from "./lib/session";
+import type { Role } from "./db/db";
+import { AppShell } from "./components/AppShell";
+import { OwnerShell } from "./components/OwnerShell";
+import { LockedScreen, LoginScreen, PinScreen, Splash } from "./pages/app/Gate";
+import Sell from "./pages/app/Sell";
+
+const Landing = lazy(() => import("./pages/Landing"));
+const Admin = lazy(() => import("./pages/admin/Admin"));
+const Products = lazy(() => import("./pages/app/Products"));
+const Sales = lazy(() => import("./pages/app/Sales"));
+const Customers = lazy(() => import("./pages/app/Customers"));
+const Reports = lazy(() => import("./pages/app/Reports"));
+const Settings = lazy(() => import("./pages/app/Settings"));
+const MyShift = lazy(() => import("./pages/app/MyShift"));
+const Dashboard = lazy(() => import("./pages/owner/Dashboard"));
+const Staff = lazy(() => import("./pages/owner/Staff"));
+
+const Loading = () => <div className="grid h-full place-items-center p-10 text-navy-300">Loading…</div>;
+
+/** Shop login → staff PIN → rent check. Then each role goes to its own area. */
+function PosGate() {
+  const { ready, mode, staff, rent, shop } = useSession();
+  if (!ready) return <Splash />;
+  if (mode === "none" || !shop) return <LoginScreen />;
+  if (!staff) return <PinScreen />;
+  if (rent?.locked) return <LockedScreen />;
+  return <Outlet />;
+}
+
+/** Owners & managers land on the Owner panel; cashiers go straight to the till. */
+function RoleHome() {
+  const { can } = useSession();
+  return <Navigate to={can("manager") ? "/app/owner" : "/app/sell"} replace />;
+}
+
+function SellerLayout() {
+  return <AppShell><Suspense fallback={<Loading />}><Outlet /></Suspense></AppShell>;
+}
+function OwnerLayout() {
+  const { can } = useSession();
+  if (!can("manager")) return <Navigate to="/app/sell" replace />;
+  return <OwnerShell><Suspense fallback={<Loading />}><Outlet /></Suspense></OwnerShell>;
+}
+function RequireRole({ min, children }: { min: Role; children: ReactNode }) {
+  const { can } = useSession();
+  return can(min) ? <>{children}</> : <Navigate to="/app/owner" replace />;
+}
+
+export default function App() {
+  return (
+    <Suspense fallback={<Splash />}>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/app" element={<PosGate />}>
+          <Route index element={<RoleHome />} />
+          {/* Seller (cashier) area */}
+          <Route element={<SellerLayout />}>
+            <Route path="sell" element={<Sell />} />
+            <Route path="shift" element={<MyShift />} />
+            <Route path="book" element={<Customers />} />
+          </Route>
+          {/* Owner / manager panel */}
+          <Route path="owner" element={<OwnerLayout />}>
+            <Route index element={<Dashboard />} />
+            <Route path="sales" element={<Sales />} />
+            <Route path="products" element={<Products />} />
+            <Route path="customers" element={<Customers />} />
+            <Route path="reports" element={<Reports />} />
+            <Route path="staff" element={<Staff />} />
+            <Route path="settings" element={<RequireRole min="manager"><Settings /></RequireRole>} />
+          </Route>
+          <Route path="*" element={<RoleHome />} />
+        </Route>
+        <Route path="/admin/*" element={<Admin />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  );
+}

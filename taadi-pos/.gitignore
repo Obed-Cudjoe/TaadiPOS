@@ -1,0 +1,13 @@
+node_modules
+dist
+dev-dist
+.wrangler
+.env
+.env.local
+.dev.vars
+*.log
+.DS_Store
+.arena/
+.db-password.txt
+secrets.local.env
+.cloudflare

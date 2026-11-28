@@ -1,0 +1,179 @@
+import { useSyncExternalStore } from "react";
+import { db, getMeta, setMeta, type OutboxItem, type Sale, type Shop } from "./db";
+import { supabase } from "../lib/supabase";
+
+/**
+ * Sync engine: PUSH queued local changes (outbox) first, then PULL fresh data.
+ * Push-then-pull keeps stock numbers correct even with several tills selling offline.
+ */
+
+export interface SyncState {
+  online: boolean;
+  syncing: boolean;
+  pending: number;
+  lastSync: string | null;
+  error: string | null;
+}
+
+let state: SyncState = { online: typeof navigator === "undefined" ? true : navigator.onLine, syncing: false, pending: 0, lastSync: null, error: null };
+const listeners = new Set<() => void>();
+const set = (patch: Partial<SyncState>) => { state = { ...state, ...patch }; listeners.forEach((l) => l()); };
+
+export const useSyncState = () =>
+  useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => state);
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+/** Ask for a sync soon (debounced) — called after every local change. */
+export function requestSync(delay = 1200) {
+  void refreshPending();
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => void syncNow(), delay);
+}
+
+async function refreshPending() {
+  set({ pending: await db.outbox.count() });
+}
+
+const isNetworkError = (e: unknown) => {
+  const msg = String((e as { message?: string })?.message ?? e).toLowerCase();
+  return msg.includes("fetch") || msg.includes("network") || msg.includes("timeout") || msg.includes("failed to load");
+};
+
+async function pushOne(item: OutboxItem) {
+  if (!supabase) return;
+  const p = item.payload as Record<string, unknown>;
+  const ok = (r: { error: { message: string } | null }) => { if (r.error) throw new Error(r.error.message); };
+  switch (item.type) {
+    case "sale": {
+      const s = p as unknown as Sale;
+      ok(await supabase.rpc("record_sale", {
+        p: {
+          id: s.id, receipt_no: s.receipt_no, staff_id: s.staff_id, staff_name: s.staff_name, customer_id: s.customer_id,
+          subtotal: s.subtotal, discount: s.discount, total: s.total, paid: s.paid, change_given: s.change_given,
+          payment_method: s.payment_method, device_id: s.device_id, created_at: s.created_at, items: s.items,
+        },
+      }));
+      await db.sales.update(s.id, { synced: 1 });
+      break;
+    }
+    case "void_sale":
+      ok(await supabase.rpc("void_sale", { p_sale: p.id, p_reason: p.reason, p_staff: p.staff }));
+      break;
+    case "adjust_stock":
+      ok(await supabase.rpc("adjust_stock", { p_id: p.id, p_product: p.product_id, p_delta: p.delta, p_reason: p.reason, p_staff: p.staff, p_note: p.note }));
+      break;
+    case "customer_payment":
+      ok(await supabase.rpc("record_customer_payment", { p_id: p.id, p_customer: p.customer_id, p_amount: p.amount, p_staff: p.staff, p_created: p.created_at }));
+      break;
+    case "upsert_product": ok(await supabase.from("products").upsert(p)); break;
+    case "upsert_category": ok(await supabase.from("categories").upsert(p)); break;
+    case "upsert_customer": ok(await supabase.from("customers").upsert(p)); break;
+    case "upsert_staff": ok(await supabase.from("staff").upsert(p)); break;
+    case "update_shop": {
+      const { id, ...rest } = p;
+      ok(await supabase.from("shops").update(rest).eq("id", id as string));
+      break;
+    }
+  }
+}
+
+async function push() {
+  const items = await db.outbox.orderBy("seq").toArray();
+  for (const item of items) {
+    try {
+      await pushOne(item);
+      await db.outbox.delete(item.seq!);
+    } catch (e) {
+      if (isNetworkError(e)) throw e; // stop; try again later
+      await db.outbox.update(item.seq!, { attempts: item.attempts + 1, last_error: String((e as Error).message ?? e) });
+      set({ error: `Could not upload a ${item.type.replace("_", " ")}: ${(e as Error).message}` });
+    }
+    await refreshPending();
+  }
+}
+
+async function pull(full = false) {
+  if (!supabase) return;
+  const since = full ? "1970-01-01T00:00:00Z" : await getMeta<string>("lastPull", "1970-01-01T00:00:00Z");
+  const started = new Date(Date.now() - 60_000).toISOString(); // 1-minute safety overlap
+
+  const shopRes = await supabase.from("shops").select("*").limit(1).maybeSingle();
+  if (shopRes.error) throw new Error(shopRes.error.message);
+  if (shopRes.data) {
+    const s = shopRes.data as Shop;
+    await db.shop.clear();
+    await db.shop.put({ ...s, monthly_fee: Number(s.monthly_fee), receipt_width: (Number(s.receipt_width) === 80 ? 80 : 58) });
+  }
+
+  const tables = ["staff", "categories", "products", "customers"] as const;
+  for (const t of tables) {
+    const { data, error } = await supabase.from(t).select("*").gt("updated_at", since).limit(5000);
+    if (error) throw new Error(error.message);
+    if (data?.length) {
+      const rows = data.map((r: Record<string, unknown>) => {
+        const o = { ...r };
+        for (const k of ["price", "cost", "stock", "low_stock", "balance"]) if (k in o) o[k] = Number(o[k]);
+        return o;
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (db[t] as any).bulkPut(rows);
+    }
+  }
+
+  // Sales made on OTHER tills, so reports show the whole shop.
+  const sinceSales = full ? new Date(Date.now() - 45 * 86400_000).toISOString() : since;
+  const { data: sales, error } = await supabase
+    .from("sales").select("*, sale_items(*)").gt("synced_at", sinceSales).order("synced_at").limit(2000);
+  if (error) throw new Error(error.message);
+  if (sales?.length) {
+    const local: Sale[] = sales.map((s: Record<string, unknown>) => ({
+      id: s.id as string, shop_id: s.shop_id as string, receipt_no: s.receipt_no as string,
+      staff_id: (s.staff_id as string) ?? null, staff_name: (s.staff_name as string) ?? "", customer_id: (s.customer_id as string) ?? null,
+      subtotal: Number(s.subtotal), discount: Number(s.discount), total: Number(s.total), paid: Number(s.paid),
+      change_given: Number(s.change_given), payment_method: s.payment_method as Sale["payment_method"],
+      status: s.status as Sale["status"], void_reason: (s.void_reason as string) ?? null, device_id: (s.device_id as string) ?? "",
+      created_at: s.created_at as string, synced: 1,
+      items: ((s.sale_items as Record<string, unknown>[]) ?? []).map((i) => ({
+        product_id: (i.product_id as string) ?? null, name: i.name as string, qty: Number(i.qty), price: Number(i.price),
+        cost: Number(i.cost), line_total: Number(i.line_total),
+      })),
+    }));
+    await db.sales.bulkPut(local);
+  }
+  await setMeta("lastPull", started);
+}
+
+let running = false;
+export async function syncNow(opts: { full?: boolean } = {}) {
+  const mode = await getMeta<string>("mode", "demo");
+  await refreshPending();
+  if (!supabase || mode !== "cloud" || running) return;
+  if (!navigator.onLine) { set({ online: false }); return; }
+  const { data } = await supabase.auth.getSession();
+  if (!data.session) return;
+  running = true;
+  set({ syncing: true });
+  try {
+    await push();
+    await pull(opts.full);
+    set({ lastSync: new Date().toISOString(), online: true, error: (await db.outbox.filter((o) => o.attempts > 0).count()) ? state.error : null });
+  } catch (e) {
+    set({ error: isNetworkError(e) ? null : String((e as Error).message ?? e), online: !isNetworkError(e) });
+  } finally {
+    running = false;
+    set({ syncing: false });
+    await refreshPending();
+  }
+}
+
+let started = false;
+export function startSyncLoop() {
+  if (started) return;
+  started = true;
+  window.addEventListener("online", () => { set({ online: true }); requestSync(300); });
+  window.addEventListener("offline", () => set({ online: false }));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") requestSync(300); });
+  setInterval(() => void syncNow(), 30_000);
+  void refreshPending();
+  requestSync(500);
+}

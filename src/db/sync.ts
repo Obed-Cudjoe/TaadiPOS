@@ -105,7 +105,7 @@ async function pull(full = false) {
     await db.shop.put({ ...s, monthly_fee: Number(s.monthly_fee), receipt_width: (Number(s.receipt_width) === 80 ? 80 : 58) });
   }
 
-  const tables = ["staff", "categories", "products", "customers"] as const;
+  const tables = ["staff", "categories", "products"] as const;
   for (const t of tables) {
     const { data, error } = await supabase.from(t).select("*").gt("updated_at", since).limit(5000);
     if (error) throw new Error(error.message);

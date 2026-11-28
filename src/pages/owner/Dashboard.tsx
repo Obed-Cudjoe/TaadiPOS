@@ -18,10 +18,8 @@ export default function Dashboard() {
   const weekStart = addDays(today, -6);
 
   const week = useLiveQuery(() => db.sales.where("created_at").aboveOrEqual(addDays(today, -7).toISOString()).toArray(), [today.getTime()]) ?? [];
-  const debtPays = useLiveQuery(() => db.customerPayments.where("created_at").aboveOrEqual(today.toISOString()).toArray(), [today.getTime()]) ?? [];
   const moves = useLiveQuery(() => db.stockMoves.where("created_at").aboveOrEqual(today.toISOString()).toArray(), [today.getTime()]) ?? [];
   const products = useLiveQuery(() => db.products.toArray(), []) ?? [];
-  const customers = useLiveQuery(() => db.customers.toArray(), []) ?? [];
   const staffAll = useLiveQuery(() => db.staff.toArray(), []) ?? [];
   const pending = useLiveQuery(() => db.outbox.count(), []) ?? 0;
 
@@ -35,9 +33,8 @@ export default function Dashboard() {
     const yestOk = week.filter((s) => s.status === "completed" && s.created_at >= y0 && s.created_at < t0 && s.created_at <= nowY);
     const sales = sumTotal(todayOk);
     const yest = sumTotal(yestOk);
-    const cash = r2(todayOk.filter((s) => s.payment_method === "cash").reduce((a, s) => a + s.total, 0) + debtPays.reduce((a, p) => a + p.amount, 0));
+    const cash = sumTotal(todayOk.filter((s) => s.payment_method === "cash"));
     const momo = sumTotal(todayOk.filter((s) => s.payment_method === "momo"));
-    const credit = sumTotal(todayOk.filter((s) => s.payment_method === "credit"));
     const days = Array.from({ length: 7 }, (_, i) => {
       const day = addDays(weekStart, i); const k = toISODate(day);
       return { k, label: day.toLocaleDateString("en-GB", { weekday: "short" }), v: sumTotal(week.filter((s) => s.status === "completed" && toISODate(new Date(s.created_at)) === k)) };
@@ -48,14 +45,12 @@ export default function Dashboard() {
       return { st, count: ok.length, total: sumTotal(ok), voids: mine.length - ok.length, discount: r2(ok.reduce((a, s) => a + s.discount, 0)), last: mine.at(-1)?.created_at };
     }).filter((x) => x.count || x.voids || x.st.active).sort((a, b) => b.total - a.total);
     return {
-      todayAll, sales, yest, change: yest ? ((sales - yest) / yest) * 100 : null, profit: profitOf(todayOk), count: todayOk.length, cash, momo, credit,
+      todayAll, sales, yest, change: yest ? ((sales - yest) / yest) * 100 : null, profit: profitOf(todayOk), count: todayOk.length, cash, momo,
       days, byStaff, voided: todayAll.filter((s) => s.status === "voided"), discounts: todayOk.filter((s) => s.discount > 0),
-      creditSales: todayOk.filter((s) => s.payment_method === "credit"),
       weekTotal: r2(days.reduce((a, x) => a + x.v, 0)),
     };
-  }, [week, debtPays, staffAll, today, weekStart]);
+  }, [week, staffAll, today, weekStart]);
 
-  const owed = r2(customers.reduce((a, c) => a + Math.max(0, c.balance), 0));
   const out = products.filter((p) => p.active && p.stock <= 0);
   const low = products.filter((p) => p.active && p.stock > 0 && p.stock <= p.low_stock);
   const shrink = moves.filter((m) => m.reason === "adjust" && m.qty_change < 0);
@@ -107,7 +102,7 @@ export default function Dashboard() {
         <Money label="Profit today" value={cedi(d.profit)} sub={d.sales ? `${((d.profit / d.sales) * 100).toFixed(0)}% margin` : "No sales yet"} icon={<Coins className="size-5" />} tone="gold" />
         <Money label="Cash expected in drawer" value={cedi(d.cash)} sub="Count it at closing" icon={<Banknote className="size-5" />} tone="sea" />
         <Money label="MoMo received" value={cedi(d.momo)} sub="Check your MoMo wallet" icon={<Wallet className="size-5" />} tone="navy" />
-        <Money label="Customers owe you" value={cedi(owed)} sub={d.credit ? `+${cedi(d.credit)} credit today` : "Customer book"} icon={<BookUser className="size-5" />} tone="coral" to="/app/owner/customers" />
+        <Money label="Average sale" value={cedi(d.count ? r2(d.sales / d.count) : 0)} sub={`${d.count} receipt${d.count === 1 ? "" : "s"} today`} icon={<ShoppingCart className="size-5" />} tone="coral" to="/app/owner/sales" />
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">

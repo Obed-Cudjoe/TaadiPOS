@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { Delete, Lock, LogOut, MessageCircle, PlayCircle, RefreshCw, ShieldCheck, Store, WifiOff } from "lucide-react";
+import { Delete, Lock, LogOut, MessageCircle, RefreshCw, ShieldCheck, Store, WifiOff } from "lucide-react";
 import { useSession } from "../../lib/session";
 import { CLOUD_CONFIGURED, OWNER_NAME, OWNER_PHONE } from "../../lib/config";
 import { Button, Field, Logo, useToast } from "../../components/ui";
@@ -20,11 +20,11 @@ function Frame({ children, wide }: { children: React.ReactNode; wide?: boolean }
 
 // ------------------------------------------------------------------ Shop login
 export function LoginScreen() {
-  const { signIn, startDemo } = useSession();
+  const { signIn } = useSession();
   const toast = useToast();
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
-  const [busy, setBusy] = useState<"" | "login" | "demo">("");
+  const [busy, setBusy] = useState<"" | "login">("");
   const [err, setErr] = useState("");
 
   const login = async (e: React.FormEvent) => {
@@ -52,14 +52,10 @@ export function LoginScreen() {
           </form>
         ) : (
           <div className="mt-5 rounded-2xl bg-gold-50 p-4 text-sm text-gold-600 ring-1 ring-gold-200">
-            <b>Cloud not connected yet.</b> Add your Supabase keys in <code>.env.local</code> (see README) to enable shop logins. You can try the full demo now.
+            <b>Cloud not connected yet.</b> Add your Supabase keys in <code>.env.local</code> (see README) to enable shop logins. Meanwhile, use the <Link to="/demo" className="font-bold underline">demo shop</Link>.
           </div>
         )}
-        <div className="my-5 flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-navy-300"><span className="h-px flex-1 bg-navy-100" />or<span className="h-px flex-1 bg-navy-100" /></div>
-        <Button variant="gold" className="w-full" size="lg" loading={busy === "demo"} onClick={async () => { setBusy("demo"); await startDemo(); setBusy(""); }}>
-          <PlayCircle className="size-5" /> Try the demo shop
-        </Button>
-        <p className="mt-3 text-center text-xs text-navy-400">Demo PINs: Owner <b>1234</b> · Manager <b>2222</b> · Cashier <b>0000</b></p>
+        <p className="mt-5 text-center text-xs text-navy-400">No login yet? Ask TaadiPOS to set up your shop.</p>
       </div>
       <p className="mt-6 text-center text-sm text-navy-300"><Link to="/" className="hover:text-white">← Back to website</Link></p>
     </Frame>

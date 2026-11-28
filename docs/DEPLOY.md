@@ -107,7 +107,12 @@ Supabase → **Authentication → URL Configuration**:
    - a **login email** (it doesn't need to be a real inbox) and a password;
    - the owner's **4-digit PIN**.
 3. On the shop's phone or tablet, open `https://<your-url>/app` in **Chrome**, sign in, then enter the PIN. In Chrome's menu, choose **Install app** so it opens full-screen.
-4. Each month: collect the cash, then go to **/admin → Record cash**. The till unlocks or extends itself on its next sync.
+4. Each month: collect the cash, then go to **/admin → Record cash**.
+
+### Showing TaadiPOS to a new shop
+Open **`https://<your-url>/demo`** on **your own** phone. It's a full sample shop (Auntie Esi Provisions) with products and two weeks of sales. Demo PINs: Owner 1234, Manager 2222, Cashier 0000.
+- The demo is **not** on the shop login screen, so staff at real shops can't open it by accident.
+- On a device that's signed in to a real shop, `/demo` refuses to open, so it can't wipe that shop's till. The till unlocks or extends itself on its next sync.
 
 > **Free-tier note:** Supabase pauses free projects after about 7 days with **zero** activity. Shops using the till daily keep it awake. If it ever pauses, click **Restore** in the dashboard. The tills keep selling offline and upload everything afterwards.
 

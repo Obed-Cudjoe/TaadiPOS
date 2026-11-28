@@ -6,7 +6,7 @@ Provision shops, mini-marts, pharmacies, cosmetics, boutiques and spare-parts sh
 
 - scan barcodes;
 - print receipts on cheap thermal printers;
-- take Cash, MoMo or Credit;
+- take Cash or MoMo (no selling on credit);
 - track stock and customers who owe them;
 - see their profit.
 
@@ -27,7 +27,7 @@ You, the owner of TaadiPOS, get an **admin panel**. There you record each shop's
 
 With no Supabase keys, TaadiPOS runs in **Demo mode**. Everything works, but the data stays only in that browser.
 
-1. Open `/app` and tap **"Try the demo shop"**.
+1. Open **`/demo`** and tap **"Open the demo shop"**. The demo is kept off the real shop login (`/app`), so cashiers can never start it by mistake, and `/demo` refuses to open on a device signed in to a real shop.
 2. Enter a PIN:
 
    | Person | Role | PIN |
@@ -50,13 +50,13 @@ When someone enters their PIN, TaadiPOS sends them to their own area:
 |---|---|---|
 | Who | Shop owner & managers | Cashiers (and the owner when they sell) |
 | Look | Navy + gold, labelled sidebar | Teal, big buttons, nothing to distract |
-| Shows | Today's sales vs yesterday, profit, cash expected in drawer, MoMo, debts, **live sales feed**, **watch list** (voids, discounts, stock removals, low stock), staff performance, 7-day trend | Sell screen, **My shift** (only their own sales and cash to hand over), Customer book |
-| Can do | Products & stock, all sales + void, reports & end-of-day, staff & PINs, shop settings, printer, subscription | Sell, reprint receipts, record debt payments, connect printer |
+| Shows | Today's sales vs yesterday, profit, cash expected in drawer, MoMo, average sale, **live sales feed**, **watch list** (voids, discounts, stock removals, low stock), staff performance, 7-day trend | Sell screen, **My shift** (only their own sales and cash to hand over), Customer book |
+| Can do | Products & stock, all sales + void, reports & end-of-day, staff & PINs, shop settings, printer, subscription | Sell, reprint receipts, connect printer |
 | Never sees | | Costs, profit, other staff, settings |
 
 The owner taps **Open till** to sell and **Owner** to go back. The owner can also log in from home on their phone and watch the shop live (cloud mode).
 
-- **Sell:** tap or scan, cash keypad with quick notes, automatic change, MoMo or Credit, hold and resume, **F2** search and **F9** charge.
+- **Sell:** tap or scan, cash keypad with quick notes, automatic change, MoMo, hold and resume, **F2** search and **F9** charge.
 - **Products:** prices, cost, margin, stock, low-stock alerts, restock and adjust history, categories, CSV export, barcode generator.
 - **Sales & audit:** filter by day, cashier and payment method; reprint; void (manager only), which puts the stock back.
 - **Reports:** by hour or day, payment split, top sellers, profit, by cashier, and a printable **end-of-day cash-up**.

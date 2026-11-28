@@ -9,9 +9,9 @@ import Sell from "./pages/app/Sell";
 
 const Landing = lazy(() => import("./pages/Landing"));
 const Admin = lazy(() => import("./pages/admin/Admin"));
+const DemoStart = lazy(() => import("./pages/DemoStart"));
 const Products = lazy(() => import("./pages/app/Products"));
 const Sales = lazy(() => import("./pages/app/Sales"));
-const Customers = lazy(() => import("./pages/app/Customers"));
 const Reports = lazy(() => import("./pages/app/Reports"));
 const Settings = lazy(() => import("./pages/app/Settings"));
 const MyShift = lazy(() => import("./pages/app/MyShift"));
@@ -60,20 +60,19 @@ export default function App() {
           <Route element={<SellerLayout />}>
             <Route path="sell" element={<Sell />} />
             <Route path="shift" element={<MyShift />} />
-            <Route path="book" element={<Customers />} />
           </Route>
           {/* Owner / manager panel */}
           <Route path="owner" element={<OwnerLayout />}>
             <Route index element={<Dashboard />} />
             <Route path="sales" element={<Sales />} />
             <Route path="products" element={<Products />} />
-            <Route path="customers" element={<Customers />} />
             <Route path="reports" element={<Reports />} />
             <Route path="staff" element={<Staff />} />
             <Route path="settings" element={<RequireRole min="manager"><Settings /></RequireRole>} />
           </Route>
           <Route path="*" element={<RoleHome />} />
         </Route>
+        <Route path="/demo" element={<DemoStart />} />
         <Route path="/admin/*" element={<Admin />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

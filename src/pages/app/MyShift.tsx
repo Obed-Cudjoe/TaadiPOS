@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { Banknote, BookUser, Clock3, Receipt as ReceiptIcon, Smartphone } from "lucide-react";
+import { Banknote, Clock3, Receipt as ReceiptIcon, Smartphone } from "lucide-react";
 import { db, type Sale } from "../../db/db";
 import { useSession } from "../../lib/session";
 import { cedi, fmtTime, r2, startOfDay } from "../../lib/format";
@@ -24,12 +24,12 @@ export default function MyShift() {
         <div className="flex items-center gap-2 text-sm font-semibold text-sea-100"><Clock3 className="size-4" /> My sales today</div>
         <div className="mt-1 font-display text-5xl font-extrabold tabular">{cedi(total)}</div>
         <div className="mt-1 text-sm text-sea-100">{ok.length} customer(s) served{mine.length - ok.length ? ` · ${mine.length - ok.length} voided` : ""}</div>
-        <div className="mt-5 grid grid-cols-3 gap-2">
-          {[{ k: "Cash", v: by("cash"), i: Banknote }, { k: "MoMo", v: by("momo"), i: Smartphone }, { k: "Credit", v: by("credit"), i: BookUser }].map((x) => (
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          {[{ k: "Cash", v: by("cash"), i: Banknote }, { k: "MoMo", v: by("momo"), i: Smartphone }].map((x) => (
             <div key={x.k} className="rounded-2xl bg-white/15 p-3"><div className="flex items-center gap-1.5 text-xs font-semibold text-sea-50"><x.i className="size-3.5" />{x.k}</div><div className="mt-0.5 font-display text-lg font-extrabold tabular">{cedi(x.v)}</div></div>
           ))}
         </div>
-        <p className="mt-4 text-xs text-sea-100">Cash you should hand over: <b className="text-white">{cedi(by("cash"))}</b> (plus any debt payments you collected).</p>
+        <p className="mt-4 text-xs text-sea-100">Cash you should hand over: <b className="text-white">{cedi(by("cash"))}</b>.</p>
       </div>
       <div className="card mt-4 overflow-hidden">
         {mine.length === 0 ? <Empty icon={<ReceiptIcon className="size-7" />} title="No sales yet" text="Your sales today will show here." /> : (

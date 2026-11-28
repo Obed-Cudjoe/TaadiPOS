@@ -7,7 +7,7 @@ import Dexie, { type Table } from "dexie";
  */
 
 export type Role = "owner" | "manager" | "cashier";
-export type PaymentMethod = "cash" | "momo" | "credit";
+export type PaymentMethod = "cash" | "momo";
 
 export interface Shop {
   id: string;

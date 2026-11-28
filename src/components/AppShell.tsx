@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import clsx from "clsx";
 import { useLiveQuery } from "dexie-react-hooks";
-import { AlertTriangle, BookUser, Clock3, CloudOff, CloudUpload, Crown, Lock, Printer, RefreshCw, ShoppingCart, Wifi } from "lucide-react";
+import { AlertTriangle, Clock3, CloudOff, CloudUpload, Crown, Lock, Printer, RefreshCw, ShoppingCart, Wifi } from "lucide-react";
 import { useSession } from "../lib/session";
 import { syncNow, useSyncState } from "../db/sync";
 import { connectedName, onPrinterChange } from "../hardware/printer";
@@ -13,13 +13,12 @@ import { Logo, Modal } from "./ui";
 import { PrinterTab } from "../pages/app/Settings";
 
 /**
- * SELLER (cashier) shell — deliberately simple: Sell, My shift, Customer book.
+ * SELLER (cashier) shell — deliberately simple: Sell and My shift.
  * No costs, profit, staff or settings here. Owners/managers get a separate Owner Panel (OwnerShell).
  */
 const NAV = [
   { to: "/app/sell", label: "Sell", icon: ShoppingCart },
   { to: "/app/shift", label: "My shift", icon: Clock3 },
-  { to: "/app/book", label: "Book", icon: BookUser },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {

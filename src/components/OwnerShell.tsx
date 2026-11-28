@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { BarChart3, BookUser, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, Settings, ShoppingCart, Users, X } from "lucide-react";
 import { useSession } from "../lib/session";
 import { useSyncState } from "../db/sync";
 import { initials } from "../lib/format";
@@ -15,7 +15,6 @@ const NAV = [
   { to: "/app/owner", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/app/owner/sales", label: "Sales & audit", icon: Receipt },
   { to: "/app/owner/products", label: "Products & stock", icon: Package },
-  { to: "/app/owner/customers", label: "Customer book", icon: BookUser },
   { to: "/app/owner/reports", label: "Reports", icon: BarChart3 },
   { to: "/app/owner/staff", label: "Staff", icon: Users },
   { to: "/app/owner/settings", label: "Settings", icon: Settings },

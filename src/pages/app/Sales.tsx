@@ -13,7 +13,7 @@ import { Badge, Button, Empty, Modal, PageHeader, Segmented, useToast } from "..
 export default function Sales() {
   const [day, setDay] = useState(toISODate(new Date()));
   const [q, setQ] = useState("");
-  const [method, setMethod] = useState<"all" | "cash" | "momo" | "credit">("all");
+  const [method, setMethod] = useState<"all" | "cash" | "momo">("all");
   const [open, setOpen] = useState<Sale | null>(null);
   const [who, setWho] = useState("all");
   const staffList = useLiveQuery(() => db.staff.orderBy("name").toArray(), []) ?? [];
@@ -27,7 +27,6 @@ export default function Sales() {
     all: ok.reduce((a, s) => a + s.total, 0),
     cash: ok.filter((s) => s.payment_method === "cash").reduce((a, s) => a + s.total, 0),
     momo: ok.filter((s) => s.payment_method === "momo").reduce((a, s) => a + s.total, 0),
-    credit: ok.filter((s) => s.payment_method === "credit").reduce((a, s) => a + s.total, 0),
   }), [ok]);
 
   return (
@@ -41,8 +40,8 @@ export default function Sales() {
           <input type="date" className="input w-auto" value={day} max={toISODate(new Date())} onChange={(e) => setDay(e.target.value)} />
         </>} />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {([["all", "Total", "bg-navy-900 text-white"], ["cash", "Cash", "bg-white"], ["momo", "MoMo", "bg-white"], ["credit", "Credit", "bg-white"]] as const).map(([k, label, cls]) => (
+      <div className="mb-5 grid grid-cols-3 gap-3">
+        {([["all", "Total", "bg-navy-900 text-white"], ["cash", "Cash", "bg-white"], ["momo", "MoMo", "bg-white"]] as const).map(([k, label, cls]) => (
           <button key={k} onClick={() => setMethod(k)} className={clsx("rounded-2xl p-4 text-left shadow-[var(--shadow-soft)] ring-1 transition", cls, method === k ? "ring-2 ring-sea-400" : "ring-navy-100")}>
             <div className={clsx("text-xs font-bold uppercase tracking-wider", k === "all" ? "text-navy-300" : "text-navy-400")}>{label}</div>
             <div className="mt-1 font-display text-xl font-extrabold tabular">{cedi(totals[k])}</div>
@@ -62,8 +61,8 @@ export default function Sales() {
             {rows.map((s) => (
               <li key={s.id}>
                 <button onClick={() => setOpen(s)} className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-navy-50/50">
-                  <span className={clsx("grid size-10 shrink-0 place-items-center rounded-xl text-xs font-bold", s.payment_method === "cash" ? "bg-emerald-50 text-emerald-700" : s.payment_method === "momo" ? "bg-gold-50 text-gold-600" : "bg-coral-50 text-coral-600")}>
-                    {s.payment_method === "cash" ? "CASH" : s.payment_method === "momo" ? "MOMO" : "BOOK"}
+                  <span className={clsx("grid size-10 shrink-0 place-items-center rounded-xl text-xs font-bold", s.payment_method === "momo" ? "bg-gold-50 text-gold-600" : "bg-emerald-50 text-emerald-700")}>
+                    {s.payment_method === "momo" ? "MOMO" : "CASH"}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">

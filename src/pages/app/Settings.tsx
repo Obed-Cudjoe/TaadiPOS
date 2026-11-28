@@ -179,7 +179,7 @@ export function StaffTab() {
         ))}
       </ul>
       <div className="mt-5 rounded-2xl bg-navy-50 p-4 text-xs text-navy-500">
-        <b>Cashier</b>: sell, view sales, customer book. <b>Manager</b>: + products, stock, discounts, price changes, voids, reports. <b>Owner</b>: + staff, shop settings.
+        <b>Cashier</b>: sell (cash or MoMo), view own sales. <b>Manager</b>: + products, stock, discounts, price changes, voids, reports. <b>Owner</b>: + staff, shop settings.
       </div>
       <Modal open={!!edit} onClose={() => setEdit(null)} size="sm" title={edit?.id ? `Edit ${edit.name}` : "Add staff"}
         footer={<Button onClick={async () => {

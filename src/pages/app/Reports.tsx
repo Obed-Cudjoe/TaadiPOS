@@ -23,7 +23,6 @@ export default function Reports() {
   }, [range]);
 
   const sales = useLiveQuery(() => db.sales.where("created_at").between(from.toISOString(), to.toISOString()).toArray(), [from, to]) ?? [];
-  const debtPays = useLiveQuery(() => db.customerPayments.where("created_at").between(from.toISOString(), to.toISOString()).toArray(), [from, to]) ?? [];
   const products = useLiveQuery(() => db.products.toArray(), []) ?? [];
 
   const r = useMemo(() => {
@@ -49,12 +48,12 @@ export default function Reports() {
     return {
       count: ok.length, voided: sales.length - ok.length, net, gross: sum((s) => s.subtotal), discount: sum((s) => s.discount),
       cash: sum((s) => (s.payment_method === "cash" ? s.total : 0)), momo: sum((s) => (s.payment_method === "momo" ? s.total : 0)),
-      credit: sum((s) => (s.payment_method === "credit" ? s.total : 0)), profit: r2(net - cost),
-      avg: ok.length ? r2(net / ok.length) : 0, debtPaid: r2(debtPays.reduce((a, p) => a + p.amount, 0)),
+      profit: r2(net - cost),
+      avg: ok.length ? r2(net / ok.length) : 0,
       top: [...byProduct.values()].sort((a, b) => b.total - a.total).slice(0, 8), buckets,
       byStaff: Object.entries(ok.reduce<Record<string, number>>((m, s) => ({ ...m, [s.staff_name]: r2((m[s.staff_name] ?? 0) + s.total) }), {})).sort((a, b) => b[1] - a[1]),
     };
-  }, [sales, debtPays, days, from]);
+  }, [sales, days, from]);
 
   const low = products.filter((p) => p.active && p.stock <= p.low_stock).sort((a, b) => a.stock - b.stock).slice(0, 8);
   const maxB = Math.max(1, ...r.buckets.map((b) => b.value));
@@ -63,12 +62,12 @@ export default function Reports() {
   const printZ = async () => {
     if (!shop) return;
     const rep: DayReport = { from: toISODate(from), to: toISODate(addDays(to, -1)), staff: staff?.name ?? "", count: r.count, voided: r.voided, gross: r.gross, discount: r.discount,
-      net: r.net, cash: r.cash, momo: r.momo, credit: r.credit, profit: r.profit, debtPaid: r.debtPaid, top: r.top };
+      net: r.net, cash: r.cash, momo: r.momo, profit: r.profit, top: r.top };
     try { await printLines(buildDayReport(rep, shop), shop, { drawer: false }); } catch (e) { toast((e as Error).message, "error"); }
   };
 
-  const pie = [{ k: "Cash", v: r.cash, c: "#14a394" }, { k: "MoMo", v: r.momo, c: "#f5b700" }, { k: "Credit", v: r.credit, c: "#ff6b4a" }];
-  const pieTotal = Math.max(1, r.cash + r.momo + r.credit);
+  const pie = [{ k: "Cash", v: r.cash, c: "#14a394" }, { k: "MoMo", v: r.momo, c: "#f5b700" }];
+  const pieTotal = Math.max(1, r.cash + r.momo);
   let acc = 0;
 
   return (
@@ -82,7 +81,7 @@ export default function Reports() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Net sales" value={cedi(r.net)} sub={`${r.count} receipts${r.voided ? ` · ${r.voided} voided` : ""}`} icon={<TrendingUp className="size-5" />} />
         <Stat label="Gross profit" value={cedi(r.profit)} sub={r.net ? `${((r.profit / r.net) * 100).toFixed(0)}% margin` : "—"} icon={<Coins className="size-5" />} tone="gold" />
-        <Stat label="Cash in drawer" value={cedi(r.cash + r.debtPaid)} sub={`Incl. ${cedi(r.debtPaid)} debt payments`} icon={<Banknote className="size-5" />} tone="navy" />
+        <Stat label="Cash in drawer" value={cedi(r.cash)} sub={`MoMo: ${cedi(r.momo)}`} icon={<Banknote className="size-5" />} tone="navy" />
         <Stat label="Average basket" value={cedi(r.avg)} sub="Per customer" icon={<ShoppingBasket className="size-5" />} tone="coral" />
       </div>
 

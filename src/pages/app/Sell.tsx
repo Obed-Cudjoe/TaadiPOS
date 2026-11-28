@@ -3,10 +3,10 @@ import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import {
   Banknote, Camera, CheckCircle2, ChevronRight, CircleDollarSign, Minus, PackageX, PauseCircle, Percent, Plus, Printer,
-  ScanBarcode, Search, ShoppingBag, Smartphone, Trash2, UserRound, X, BookUser, PlayCircle,
+  ScanBarcode, Search, ShoppingBag, Smartphone, Trash2, X, PlayCircle,
 } from "lucide-react";
-import { db, type Customer, type PaymentMethod, type Product, type Sale } from "../../db/db";
-import { completeSale, saveCustomer, type CartLine } from "../../db/actions";
+import { db, type PaymentMethod, type Product, type Sale } from "../../db/db";
+import { completeSale, type CartLine } from "../../db/actions";
 import { useSession } from "../../lib/session";
 import { cedi, initials, r2, fmtTime } from "../../lib/format";
 import { beep } from "../../lib/sound";
@@ -28,7 +28,6 @@ export default function Sell() {
   const [cat, setCat] = useState<string>("all");
   const [lines, setLines] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState(0);
-  const [customer, setCustomer] = useState<Customer | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
   const [cartOpen, setCartOpen] = useState(false); // mobile
@@ -85,11 +84,11 @@ export default function Sell() {
   const setQty = (id: string, qty: number) =>
     setLines((ls) => (qty <= 0 ? ls.filter((l) => l.product.id !== id) : ls.map((l) => (l.product.id === id ? { ...l, qty: r2(qty) } : l))));
 
-  const clear = () => { setLines([]); setDiscount(0); setCustomer(null); };
+  const clear = () => { setLines([]); setDiscount(0); };
 
   const hold = () => {
     if (!lines.length) return;
-    const label = customer?.name ?? `Customer ${held.length + 1}`;
+    const label = `Customer ${held.length + 1}`;
     setHeld((h) => [...h, { id: crypto.randomUUID(), at: new Date().toISOString(), label, lines: lines.map((l) => ({ productId: l.product.id, qty: l.qty, price: l.price })) }]);
     clear();
     toast(`Sale held as "${label}". Serve the next customer.`);
@@ -102,9 +101,9 @@ export default function Sell() {
     setHeldOpen(false);
   };
 
-  const finish = async (method: PaymentMethod, paid: number, cust: Customer | null) => {
+  const finish = async (method: PaymentMethod, paid: number) => {
     if (!shop || !staff) return;
-    const sale = await completeSale({ shop, staff, lines, discount, method, paid, customer: cust });
+    const sale = await completeSale({ shop, staff, lines, discount, method, paid });
     setPayOpen(false);
     setDone(sale);
     clear();
@@ -116,18 +115,17 @@ export default function Sell() {
   const printReceipt = async (sale: Sale) => {
     if (!shop) return;
     try {
-      const bal = sale.customer_id ? (await db.customers.get(sale.customer_id))?.balance : undefined;
-      await printLines(buildSaleReceipt(sale, shop, { customerBalance: bal }), shop, { drawer: sale.payment_method === "cash" });
+      await printLines(buildSaleReceipt(sale, shop), shop, { drawer: sale.payment_method === "cash" });
     } catch (e) { toast((e as Error).message, "error"); }
   };
 
   const cart = (
     <CartPanel
-      lines={lines} subtotal={subtotal} discount={discount} total={total} itemCount={itemCount} customer={customer}
+      lines={lines} subtotal={subtotal} discount={discount} total={total} itemCount={itemCount}
       canEditPrice={can("manager")} setQty={setQty}
       setPrice={(id, price) => setLines((ls) => ls.map((l) => (l.product.id === id ? { ...l, price } : l)))}
       onClear={clear} onHold={hold} onDiscount={() => setDiscOpen(true)} onCharge={() => setPayOpen(true)}
-      onRemoveCustomer={() => setCustomer(null)} onClose={() => setCartOpen(false)}
+      onClose={() => setCartOpen(false)}
     />
   );
 
@@ -234,7 +232,7 @@ export default function Sell() {
         </div>
       )}
 
-      <PaymentModal open={payOpen} total={total} customer={customer} onCustomer={setCustomer} onClose={() => setPayOpen(false)} onPay={finish} />
+      <PaymentModal open={payOpen} total={total} onClose={() => setPayOpen(false)} onPay={finish} />
       <DiscountModal open={discOpen} subtotal={subtotal} current={discount} allowed={can("manager")} onClose={() => setDiscOpen(false)} onApply={(d) => { setDiscount(d); setDiscOpen(false); }} />
       <DoneModal sale={done} onClose={() => { setDone(null); setTimeout(() => searchRef.current?.focus(), 50); }} onPrint={printReceipt} />
       <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title="Held sales" subtitle="Customers who stepped aside. Tap to continue their sale.">
@@ -270,9 +268,9 @@ function CatChip({ active, onClick, color, children }: { active: boolean; onClic
 
 // ------------------------------------------------------------------ Cart
 function CartPanel(props: {
-  lines: CartLine[]; subtotal: number; discount: number; total: number; itemCount: number; customer: Customer | null; canEditPrice: boolean;
+  lines: CartLine[]; subtotal: number; discount: number; total: number; itemCount: number; canEditPrice: boolean;
   setQty: (id: string, q: number) => void; setPrice: (id: string, p: number) => void; onClear: () => void; onHold: () => void;
-  onDiscount: () => void; onCharge: () => void; onRemoveCustomer: () => void; onClose: () => void;
+  onDiscount: () => void; onCharge: () => void; onClose: () => void;
 }) {
   const { lines, subtotal, discount, total, itemCount } = props;
   return (
@@ -288,12 +286,6 @@ function CartPanel(props: {
           <button onClick={props.onClose} className="rounded-lg p-2 text-navy-400 md:hidden"><X className="size-5" /></button>
         </div>
       </div>
-      {props.customer && (
-        <div className="mx-5 mb-2 flex items-center gap-2 rounded-xl bg-sea-50 px-3 py-2 text-sm text-sea-800">
-          <UserRound className="size-4" /> <b className="truncate">{props.customer.name}</b>
-          <button onClick={props.onRemoveCustomer} className="ml-auto"><X className="size-4" /></button>
-        </div>
-      )}
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3">
         {lines.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -352,16 +344,14 @@ function CartPanel(props: {
 // ------------------------------------------------------------------ Payment
 const NOTES = [1, 2, 5, 10, 20, 50, 100, 200];
 
-function PaymentModal({ open, total, customer, onCustomer, onClose, onPay }:
-  { open: boolean; total: number; customer: Customer | null; onCustomer: (c: Customer | null) => void; onClose: () => void; onPay: (m: PaymentMethod, paid: number, c: Customer | null) => Promise<void> }) {
+function PaymentModal({ open, total, onClose, onPay }:
+  { open: boolean; total: number; onClose: () => void; onPay: (m: PaymentMethod, paid: number) => Promise<void> }) {
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [custQ, setCustQ] = useState("");
   const { shop } = useSession();
-  const customers = useLiveQuery(() => db.customers.orderBy("name").toArray(), []) ?? [];
 
-  useEffect(() => { if (open) { setAmount(""); setMethod(customer ? "credit" : "cash"); setBusy(false); } }, [open, customer]);
+  useEffect(() => { if (open) { setAmount(""); setMethod("cash"); setBusy(false); } }, [open]);
 
   const paid = Number(amount || 0);
   const change = r2(paid - total);
@@ -371,8 +361,8 @@ function PaymentModal({ open, total, customer, onCustomer, onClose, onPay }:
     return [...s].sort((a, b) => a - b).slice(0, 5);
   }, [total]);
 
-  const canPay = method === "cash" ? paid >= total : method === "momo" ? true : !!customer;
-  const pay = async () => { if (!canPay || busy) return; setBusy(true); try { await onPay(method, method === "cash" ? paid : method === "credit" ? paid : total, customer); } finally { setBusy(false); } };
+  const canPay = method === "cash" ? paid >= total : true;
+  const pay = async () => { if (!canPay || busy) return; setBusy(true); try { await onPay(method, method === "cash" ? paid : total); } finally { setBusy(false); } };
 
   useEffect(() => {
     if (!open) return;
@@ -385,14 +375,12 @@ function PaymentModal({ open, total, customer, onCustomer, onClose, onPay }:
   });
 
   const key = (k: string) => setAmount((a) => (k === "C" ? "" : k === "." ? (a.includes(".") ? a : (a || "0") + ".") : (a + k).replace(/^0+(?=\d)/, "")));
-  const matches = customers.filter((c) => !custQ || c.name.toLowerCase().includes(custQ.toLowerCase()) || (c.phone ?? "").includes(custQ)).slice(0, 6);
 
   return (
     <Modal open={open} onClose={onClose} size="lg" title={<span>Take payment · <span className="text-sea-600">{cedi(total)}</span></span>}>
       <Segmented<PaymentMethod> value={method} onChange={setMethod} className="w-full [&>button]:flex-1" options={[
         { value: "cash", label: <span className="flex items-center justify-center gap-1.5"><Banknote className="size-4" /> Cash</span> },
         { value: "momo", label: <span className="flex items-center justify-center gap-1.5"><Smartphone className="size-4" /> MoMo</span> },
-        { value: "credit", label: <span className="flex items-center justify-center gap-1.5"><BookUser className="size-4" /> Credit</span> },
       ]} />
 
       {method === "cash" && (
@@ -443,42 +431,9 @@ function PaymentModal({ open, total, customer, onCustomer, onClose, onPay }:
         </div>
       )}
 
-      {method === "credit" && (
-        <div className="mt-5 space-y-3">
-          <p className="text-sm text-navy-500">Write this sale in a customer's <b>book</b> (they pay later).</p>
-          {customer ? (
-            <div className="flex items-center gap-3 rounded-2xl bg-sea-50 p-3 ring-1 ring-sea-200">
-              <span className="grid size-10 place-items-center rounded-xl bg-sea-500 font-bold text-white">{initials(customer.name)}</span>
-              <div className="flex-1"><b>{customer.name}</b><div className="text-xs text-navy-500">Owes {cedi(customer.balance)} now</div></div>
-              <Button size="sm" variant="ghost" onClick={() => onCustomer(null)}>Change</Button>
-            </div>
-          ) : (
-            <>
-              <input className="input" placeholder="Search customer name or phone…" value={custQ} onChange={(e) => setCustQ(e.target.value)} />
-              <div className="grid gap-1.5">
-                {matches.map((c) => (
-                  <button key={c.id} onClick={() => onCustomer(c)} className="flex items-center justify-between rounded-xl px-3 py-2.5 text-left ring-1 ring-navy-100 hover:bg-navy-50">
-                    <span><b className="text-sm">{c.name}</b><span className="block text-xs text-navy-400">{c.phone}</span></span>
-                    <span className="text-xs font-bold text-coral-600 tabular">{c.balance > 0 ? `owes ${cedi(c.balance)}` : ""}</span>
-                  </button>
-                ))}
-                {custQ.length > 1 && (
-                  <Button variant="soft" onClick={async () => { const c = await saveCustomer({ shop_id: shop!.id, name: custQ }); onCustomer(c); setCustQ(""); }}>
-                    <Plus className="size-4" /> Add "{custQ}" as new customer
-                  </Button>
-                )}
-              </div>
-            </>
-          )}
-          <label className="block"><span className="label">Paid now (optional)</span>
-            <input data-pay="1" className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" />
-          </label>
-        </div>
-      )}
-
       <Button size="lg" className="mt-6 w-full" disabled={!canPay} loading={busy} onClick={pay}>
         <CheckCircle2 className="size-6" />
-        {method === "cash" ? (paid >= total ? `Complete · change ${cedi(Math.max(0, change))}` : "Enter cash received") : method === "momo" ? "MoMo received · Complete" : "Add to book · Complete"}
+        {method === "cash" ? (paid >= total ? `Complete · change ${cedi(Math.max(0, change))}` : "Enter cash received") : "MoMo received · Complete"}
       </Button>
     </Modal>
   );

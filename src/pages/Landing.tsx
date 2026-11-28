@@ -63,11 +63,11 @@ function Hero() {
             Sell faster.<br />Know your money.<br /><span className="bg-gradient-to-r from-sea-300 via-sea-200 to-gold-300 bg-clip-text text-transparent">Even when ECG goes off.</span>
           </h1>
           <p className="mt-6 max-w-xl text-lg text-navy-200">
-            TaadiPOS is the point-of-sale for provision shops, mini-marts, pharmacies, cosmetics and spare-parts shops. Scan, print receipts, take cash or MoMo, track credit customers and stock, all from a phone, tablet or laptop.
+            TaadiPOS is the point-of-sale for provision shops, mini-marts, pharmacies, cosmetics and spare-parts shops. Scan, print receipts, take cash or MoMo, and track your stock, all from a phone, tablet or laptop.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a href="#demo"><Button variant="gold" size="lg">Book a free demo <ArrowRight className="size-5" /></Button></a>
-            <Link to="/app"><Button size="lg" variant="outline" className="!border-white/20 !bg-white/5 !text-white hover:!bg-white/10">Try it now</Button></Link>
+            <Link to="/demo"><Button size="lg" variant="outline" className="!border-white/20 !bg-white/5 !text-white hover:!bg-white/10">Try the demo</Button></Link>
           </div>
           <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-navy-200">
             {["14 days free", "No setup fee", "Pay monthly in cash", "We install it for you"].map((t) => <span key={t} className="flex items-center gap-1.5"><Check className="size-4 text-sea-300" /> {t}</span>)}
@@ -134,7 +134,7 @@ function Trust() {
 const FEATURES = [
   { icon: Zap, t: "Super-fast checkout", d: "Scan a barcode or tap a product. Big buttons, quick cash keys, automatic change. Serve the queue in seconds." },
   { icon: CloudOff, t: "Works offline", d: "No data? Light off? Keep selling. Everything saves on the device and uploads when the network comes back." },
-  { icon: Smartphone, t: "Cash, MoMo & credit", d: "Record MTN MoMo, Telecel Cash and AT Money payments. Track who is owing you with the customer book." },
+  { icon: Smartphone, t: "Cash & MoMo", d: "Take cash or MTN MoMo, Telecel Cash and AT Money. At closing, see exactly what should be in the drawer and in the MoMo wallet." },
   { icon: TrendingUp, t: "Know your profit", d: "Daily sales, best sellers, profit and an end-of-day cash-up report you can print or check from home." },
   { icon: ShieldCheck, t: "Stop staff leakages", d: "Every worker has a PIN. See who sold what. Only managers can give discounts, change prices or cancel sales." },
   { icon: BookUser, t: "Stock that counts itself", d: "Stock goes down with every sale. Get a warning before Milo or Indomie finishes. Restock in two taps." },

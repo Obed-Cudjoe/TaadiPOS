@@ -87,12 +87,6 @@ export async function seedDemo() {
     price, cost, stock, low_stock: 5, unit, active: true, updated_at: iso,
   }));
 
-  const customers = [
-    { id: uuid(), shop_id, name: "Maame Akosua (Chop bar)", phone: "0244123456", balance: 145, updated_at: iso },
-    { id: uuid(), shop_id, name: "Mr. Mensah - Teacher", phone: "0201987654", balance: 62.5, updated_at: iso },
-    { id: uuid(), shop_id, name: "Yaw Okai", phone: "0551234321", balance: 0, updated_at: iso },
-  ];
-
   // ~14 days of believable history so the reports look alive.
   const sales: Sale[] = [];
   let seq = 0;
@@ -110,13 +104,13 @@ export async function seedDemo() {
         return { product_id: p.id, name: p.name, qty, price: p.price, cost: p.cost, line_total: r2(qty * p.price) };
       });
       const total = r2(items.reduce((s, i) => s + i.line_total, 0));
-      const pm = Math.random() < 0.72 ? "cash" : Math.random() < 0.8 ? "momo" : "credit";
-      const paid = pm === "cash" ? Math.ceil(total / 10) * 10 : pm === "momo" ? total : 0;
+      const pm = Math.random() < 0.74 ? "cash" : "momo";
+      const paid = pm === "cash" ? Math.ceil(total / 10) * 10 : total;
       const st = staff[Math.random() < 0.6 ? 1 : 0]!;
       seq++;
       sales.push({
         id: uuid(), shop_id, receipt_no: `DM-${String(seq).padStart(6, "0")}`, staff_id: st.id, staff_name: st.name,
-        customer_id: pm === "credit" ? customers[0]!.id : null, customer_name: pm === "credit" ? customers[0]!.name : null,
+        customer_id: null, customer_name: null,
         subtotal: total, discount: 0, total, paid, change_given: r2(paid - total > 0 && pm === "cash" ? paid - total : 0),
         payment_method: pm as Sale["payment_method"], status: "completed", device_id: "DM", created_at: t.toISOString(),
         items, synced: 1,
@@ -124,7 +118,7 @@ export async function seedDemo() {
     }
   }
 
-  await db.transaction("rw", [db.shop, db.staff, db.categories, db.products, db.customers, db.sales, db.meta], async () => {
+  await db.transaction("rw", [db.shop, db.staff, db.categories, db.products, db.sales, db.meta], async () => {
     await db.shop.put({
       id: shop_id, name: "Auntie Esi Provisions", code: "MKC01", owner_name: "Esi Arthur", phone: "0244000111",
       address: "Shop 14, Market Circle", area: "Takoradi", receipt_header: "Market Circle, Takoradi",
@@ -134,7 +128,6 @@ export async function seedDemo() {
     await db.staff.bulkPut(staff);
     await db.categories.bulkPut(categories);
     await db.products.bulkPut(products);
-    await db.customers.bulkPut(customers);
     await db.sales.bulkPut(sales);
     await setMeta("receiptSeq", 0);
     await setMeta("mode", "demo");

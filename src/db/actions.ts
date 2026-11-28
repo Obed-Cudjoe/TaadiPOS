@@ -1,4 +1,4 @@
-import { db, getDeviceId, getMeta, nextReceiptNo, type Category, type Customer, type OutboxType, type PaymentMethod, type Product, type Sale, type SaleItem, type Shop, type Staff } from "./db";
+import { db, getDeviceId, getMeta, nextReceiptNo, type Category, type OutboxType, type PaymentMethod, type Product, type Sale, type SaleItem, type Shop, type Staff } from "./db";
 import { nowISO, uuid } from "../lib/id";
 import { r2 } from "../lib/format";
 import { hashPin } from "../lib/pin";
@@ -28,11 +28,10 @@ export interface CheckoutInput {
   discount: number;
   method: PaymentMethod;
   paid: number;
-  customer?: Customer | null;
 }
 
 export async function completeSale(input: CheckoutInput): Promise<Sale> {
-  const { shop, staff, lines, method, customer } = input;
+  const { shop, staff, lines, method } = input;
   const items: SaleItem[] = lines.map((l) => ({
     product_id: l.product.id,
     name: l.product.name,
@@ -53,12 +52,12 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
     receipt_no: await nextReceiptNo(),
     staff_id: staff.id,
     staff_name: staff.name,
-    customer_id: customer?.id ?? null,
-    customer_name: customer?.name ?? null,
+    customer_id: null,
+    customer_name: null,
     subtotal,
     discount,
     total,
-    paid: method === "cash" ? paid : method === "credit" ? Math.min(paid, total) : paid,
+    paid,
     change_given: change,
     payment_method: method,
     status: "completed",
@@ -68,17 +67,13 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
     synced: 0,
   };
 
-  await db.transaction("rw", [db.sales, db.products, db.customers, db.stockMoves, db.outbox, db.meta], async () => {
+  await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta], async () => {
     await db.sales.add(sale);
     for (const it of items) {
       if (!it.product_id) continue;
       const p = await db.products.get(it.product_id);
       if (p) await db.products.update(p.id, { stock: r2(p.stock - it.qty) });
       await db.stockMoves.add({ id: uuid(), shop_id: shop.id, product_id: it.product_id, qty_change: -it.qty, reason: "sale", staff_name: staff.name, created_at: sale.created_at });
-    }
-    if (method === "credit" && customer) {
-      const c = await db.customers.get(customer.id);
-      if (c) await db.customers.update(c.id, { balance: r2(c.balance + total - sale.paid) });
     }
     await enqueue("sale", sale);
   });
@@ -88,17 +83,13 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
 
 export async function voidSale(sale: Sale, reason: string, staffName: string) {
   if (sale.status === "voided") return;
-  await db.transaction("rw", [db.sales, db.products, db.customers, db.stockMoves, db.outbox, db.meta], async () => {
+  await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta], async () => {
     await db.sales.update(sale.id, { status: "voided", void_reason: reason });
     for (const it of sale.items) {
       if (!it.product_id) continue;
       const p = await db.products.get(it.product_id);
       if (p) await db.products.update(p.id, { stock: r2(p.stock + it.qty) });
       await db.stockMoves.add({ id: uuid(), shop_id: sale.shop_id, product_id: it.product_id, qty_change: it.qty, reason: "void", staff_name: staffName, note: reason, created_at: nowISO() });
-    }
-    if (sale.payment_method === "credit" && sale.customer_id) {
-      const c = await db.customers.get(sale.customer_id);
-      if (c) await db.customers.update(c.id, { balance: r2(c.balance - (sale.total - sale.paid)) });
     }
     await enqueue("void_sale", { id: sale.id, reason, staff: staffName });
   });
@@ -158,32 +149,6 @@ export async function saveCategory(c: Partial<Category> & { name: string; shop_i
   await enqueue("upsert_category", row);
   requestSync();
   return row;
-}
-
-export async function saveCustomer(c: Partial<Customer> & { name: string; shop_id: string }) {
-  const existing = c.id ? await db.customers.get(c.id) : undefined;
-  const row: Customer = {
-    id: existing?.id ?? uuid(), shop_id: c.shop_id, name: c.name.trim(), phone: c.phone?.trim() || null,
-    balance: existing?.balance ?? 0, updated_at: nowISO(),
-  };
-  await db.customers.put(row);
-  const { balance: _b, ...payload } = row;
-  void _b;
-  await enqueue("upsert_customer", payload);
-  requestSync();
-  return row;
-}
-
-export async function recordCustomerPayment(customer: Customer, amount: number, staffName: string) {
-  const id = uuid();
-  const created_at = nowISO();
-  await db.transaction("rw", [db.customers, db.customerPayments, db.outbox, db.meta], async () => {
-    const c = await db.customers.get(customer.id);
-    if (c) await db.customers.update(c.id, { balance: r2(c.balance - amount) });
-    await db.customerPayments.add({ id, shop_id: customer.shop_id, customer_id: customer.id, amount: r2(amount), staff_name: staffName, created_at });
-    await enqueue("customer_payment", { id, customer_id: customer.id, amount: r2(amount), staff: staffName, created_at });
-  });
-  requestSync();
 }
 
 export async function saveStaff(s: { id?: string; shop_id: string; name: string; role: Staff["role"]; pin?: string; active?: boolean }) {

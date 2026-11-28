@@ -21,7 +21,6 @@ export default function Staff() {
     return {
       st, count: ok.length, total, avg: ok.length ? r2(total / ok.length) : 0,
       discount: r2(ok.reduce((a, s) => a + s.discount, 0)), voids: mine.length - ok.length,
-      credit: r2(ok.filter((s) => s.payment_method === "credit").reduce((a, s) => a + s.total, 0)),
       removed: moves.filter((m) => m.staff_name === st.name && m.reason === "adjust" && m.qty_change < 0).length,
     };
   }).sort((a, b) => b.total - a.total);

@@ -37,7 +37,7 @@ const wrap = (text: string, cols: number) => {
   return out;
 };
 
-export function buildSaleReceipt(sale: Sale, shop: Shop, opts: { reprint?: boolean; customerBalance?: number } = {}): RLine[] {
+export function buildSaleReceipt(sale: Sale, shop: Shop, opts: { reprint?: boolean } = {}): RLine[] {
   const cols = colsFor(shop.receipt_width);
   const L: RLine[] = [];
   L.push({ t: shop.name, align: "center", bold: true, big: true });
@@ -61,16 +61,11 @@ export function buildSaleReceipt(sale: Sale, shop: Shop, opts: { reprint?: boole
   if (sale.discount > 0) L.push({ t: twoCols("Discount", "-" + plainMoney(sale.discount), cols) });
   L.push({ t: twoCols("TOTAL GHS", plainMoney(sale.total), Math.floor(cols / 2)), bold: true, big: true });
   L.push({ hr: true, char: "-" });
-  const method = sale.payment_method === "cash" ? "Cash" : sale.payment_method === "momo" ? "Mobile Money" : "Credit (book)";
+  const method = sale.payment_method === "momo" ? "Mobile Money" : "Cash";
   L.push({ t: twoCols("Paid by", method, cols) });
   if (sale.payment_method === "cash") {
     L.push({ t: twoCols("Cash received", plainMoney(sale.paid), cols) });
     L.push({ t: twoCols("CHANGE", plainMoney(sale.change_given), cols), bold: true });
-  }
-  if (sale.payment_method === "credit") {
-    if (sale.paid > 0) L.push({ t: twoCols("Paid now", plainMoney(sale.paid), cols) });
-    L.push({ t: twoCols("Added to book", plainMoney(sale.total - sale.paid), cols), bold: true });
-    if (opts.customerBalance !== undefined) L.push({ t: twoCols("Total owed", plainMoney(opts.customerBalance), cols) });
   }
   const count = sale.items.reduce((s, i) => s + i.qty, 0);
   L.push({ t: twoCols("Items", String(count), cols) });
@@ -92,9 +87,7 @@ export interface DayReport {
   net: number;
   cash: number;
   momo: number;
-  credit: number;
   profit: number;
-  debtPaid: number;
   top: { name: string; qty: number; total: number }[];
 }
 
@@ -114,9 +107,7 @@ export function buildDayReport(r: DayReport, shop: Shop): RLine[] {
     { hr: true },
     { t: twoCols("Cash sales", plainMoney(r.cash), cols) },
     { t: twoCols("Mobile Money", plainMoney(r.momo), cols) },
-    { t: twoCols("Credit (book)", plainMoney(r.credit), cols) },
-    { t: twoCols("Debt payments (cash)", plainMoney(r.debtPaid), cols) },
-    { t: twoCols("CASH IN DRAWER", plainMoney(r.cash + r.debtPaid), cols), bold: true },
+    { t: twoCols("CASH IN DRAWER", plainMoney(r.cash), cols), bold: true },
     { hr: true },
     { t: twoCols("Gross profit", plainMoney(r.profit), cols) },
     { hr: true },

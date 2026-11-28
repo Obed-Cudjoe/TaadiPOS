@@ -27,6 +27,7 @@ interface SessionCtx {
   rent: RentState | null;
   can: (min: Role) => boolean;
   startDemo: () => Promise<void>;
+  exitDemo: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   unlock: (pin: string) => Promise<boolean>;
@@ -73,6 +74,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setMode("demo");
   }, []);
 
+  /** Leave the demo shop: wipes ONLY demo data on this device. Never used for real (cloud) shops. */
+  const exitDemo = useCallback(async () => {
+    if (mode !== "demo") return;
+    await clearLocalShopData();
+    sessionStorage.removeItem("taadi-staff");
+    setStaffId(null);
+    setMode("none");
+  }, [mode]);
+
   const signIn = useCallback(async (em: string, password: string) => {
     if (!supabase) throw new Error("Cloud is not configured. Add your Supabase keys or use the demo.");
     const { data, error } = await supabase.auth.signInWithPassword({ email: em.trim(), password });
@@ -114,7 +124,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const rent = useMemo(() => computeRent(shop), [shop]);
 
   return (
-    <Ctx.Provider value={{ ready, mode, shop, staff, staffList, email, rent, can, startDemo, signIn, signOut, unlock, lockTill }}>
+    <Ctx.Provider value={{ ready, mode, shop, staff, staffList, email, rent, can, startDemo, exitDemo, signIn, signOut, unlock, lockTill }}>
       {children}
     </Ctx.Provider>
   );

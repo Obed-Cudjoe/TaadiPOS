@@ -83,7 +83,16 @@
       radial-gradient(900px 500px at -10% 110%, rgb(245 183 0 / 0.18), transparent 60%),
       linear-gradient(160deg, #0b1f33 0%, #061423 100%);
   }
+  /* Thin kente-style accent line along the top edge (decoration only, never behind text) */
   .kente {
+    position: relative;
+  }
+  .kente::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 5px;
     background-image: repeating-linear-gradient(90deg, #f5b700 0 14px, #14a394 14px 28px, #ff6b4a 28px 36px, #0b1f33 36px 44px);
+    pointer-events: none;
   }
 }

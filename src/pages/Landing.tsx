@@ -122,7 +122,7 @@ function HeroMock() {
 
 function Trust() {
   return (
-    <section className="kente border-b border-navy-100 bg-white py-8">
+    <section className="kente border-b border-navy-100 bg-white pb-7 pt-9">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-10 gap-y-3 px-5 text-sm font-semibold text-navy-400">
         <span>Built for shops in</span>
         {["Market Circle", "Anaji", "Effia", "Kwesimintsim", "Sekondi", "Tanokrom", "Apremdo"].map((a) => <span key={a} className="text-navy-700">{a}</span>)}

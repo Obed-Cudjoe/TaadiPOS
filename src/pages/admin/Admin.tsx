@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import clsx from "clsx";
-import { AlertTriangle, Banknote, Building2, CalendarClock, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
+import { AlertTriangle, Banknote, Building2, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
 import { CLOUD_CONFIGURED, PLANS, SUPABASE_ANON_KEY, SUPABASE_URL, type PlanKey } from "../../lib/config";
 import { db, type AdminRent, type AdminShop, type Lead } from "../../db/db";
 import { seedAdminDemo } from "../../db/seed";
@@ -150,6 +150,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
   const [pay, setPay] = useState<AdminShop | null>(null);
   const [edit, setEdit] = useState<AdminShop | null>(null);
   const [create, setCreate] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
 
   const load = useCallback(async () => {
     try { const [a, b, c] = await Promise.all([api.shops(), api.rent(), api.leads()]); setShops(a); setRent(b); setLeads(c); }
@@ -182,6 +183,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
           {source === "demo" && <span className="chip bg-gold-400/20 text-gold-200">Demo data</span>}
           <div className="ml-auto flex gap-2">
             <Button variant="gold" size="sm" onClick={() => setCreate(true)}><Plus className="size-4" /> New shop</Button>
+            {source === "cloud" && <button onClick={() => setPwOpen(true)} className="rounded-lg p-2 text-navy-200 hover:bg-white/10 hover:text-white" title="Change password"><KeyRound className="size-5" /></button>}
             <button onClick={onExit} className="rounded-lg p-2 text-navy-200 hover:bg-white/10 hover:text-white" title="Sign out"><LogOut className="size-5" /></button>
           </div>
         </div>
@@ -281,6 +283,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
       <PayModal shop={pay} onClose={() => setPay(null)} onSave={async (amount, months, by, note) => { await api.recordRent(pay!, amount, months, by, note); toast("Rent recorded. Till extended."); void load(); }} />
       <EditShop shop={edit} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }} />
       <CreateShop open={create} source={source} onClose={() => setCreate(false)} onSave={async (i) => { await api.createShop(i); toast("Shop created"); void load(); }} />
+      <ChangePassword open={pwOpen} onClose={() => setPwOpen(false)} onDone={() => { setPwOpen(false); toast("Password changed"); }} />
     </div>
   );
 }
@@ -350,6 +353,32 @@ function EditShop({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: 
         <Field label="Grace days before lock" inputMode="numeric" value={String(f.grace_days ?? "")} onChange={(e) => setF({ ...f, grace_days: Number(e.target.value) })} />
         <Field label="Paid until (manual fix)" type="date" value={f.paid_until ?? ""} onChange={(e) => setF({ ...f, paid_until: e.target.value })} />
       </div>
+    </Modal>
+  );
+}
+
+function ChangePassword({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const close = () => { setPw(""); setPw2(""); setErr(""); onClose(); };
+  return (
+    <Modal open={open} onClose={close} size="sm" title="Change your admin password" subtitle="Use at least 10 characters. Don't reuse your email password.">
+      <form className="space-y-3" onSubmit={async (e) => {
+        e.preventDefault(); setErr("");
+        if (pw.length < 10) return setErr("Use at least 10 characters");
+        if (pw !== pw2) return setErr("The two passwords don't match");
+        setBusy(true);
+        const { error } = await adminSb!.auth.updateUser({ password: pw });
+        setBusy(false);
+        if (error) return setErr(error.message);
+        setPw(""); setPw2(""); onDone();
+      }}>
+        <Field label="New password" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} required />
+        <Field label="Type it again" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} required error={err} />
+        <Button className="w-full" size="lg" loading={busy}><KeyRound className="size-4" /> Save new password</Button>
+      </form>
     </Modal>
   );
 }

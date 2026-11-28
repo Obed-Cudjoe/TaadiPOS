@@ -10,6 +10,7 @@ import Sell from "./pages/app/Sell";
 const Landing = lazy(() => import("./pages/Landing"));
 const Admin = lazy(() => import("./pages/admin/Admin"));
 const DemoStart = lazy(() => import("./pages/DemoStart"));
+const ReceiveStock = lazy(() => import("./pages/owner/ReceiveStock"));
 const Products = lazy(() => import("./pages/app/Products"));
 const Sales = lazy(() => import("./pages/app/Sales"));
 const Reports = lazy(() => import("./pages/app/Reports"));
@@ -66,6 +67,7 @@ export default function App() {
             <Route index element={<Dashboard />} />
             <Route path="sales" element={<Sales />} />
             <Route path="products" element={<Products />} />
+            <Route path="receive" element={<ReceiveStock />} />
             <Route path="reports" element={<Reports />} />
             <Route path="staff" element={<Staff />} />
             <Route path="settings" element={<RequireRole min="manager"><Settings /></RequireRole>} />

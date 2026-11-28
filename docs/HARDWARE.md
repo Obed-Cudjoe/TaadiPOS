@@ -80,6 +80,18 @@ Every USB, 2.4G-dongle and Bluetooth scanner works out of the box. They "type" t
 
 ---
 
+### Receiving a supplier delivery (scan to restock)
+
+Owner panel → **Receive stock**, or the gold **Receive stock** button on Products.
+
+1. Scan each item from the delivery. Every scan adds 1. Scan it again for 2, 3… or tap the number and type the amount (for example 24 for a carton).
+2. A barcode the shop has never sold opens **Add product** with the barcode already filled in. Type the name and prices, save, and it joins the list.
+3. No scanner? Use **Scan with phone camera** (Android Chrome), or type 2–3 letters in the search box.
+4. If the supplier changed the price, tap the item and update the cost. The page warns if cost is above the selling price.
+5. Press **Save delivery** and add a supplier or invoice note if you like. All the stock goes up at once, every product's history shows who received it, and you can print the list on the receipt printer.
+
+The list is saved on the device while you work, so a power cut or a closed tab loses nothing.
+
 ## Troubleshooting
 
 | Problem | Fix |

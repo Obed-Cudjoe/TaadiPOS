@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { AlertTriangle, Boxes, PackagePlus, Pencil, Plus, Search, Tags, Download, Wallet } from "lucide-react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, Boxes, PackagePlus, Pencil, Plus, ScanLine, Search, Tags, Download, Wallet } from "lucide-react";
 import { db, type Product } from "../../db/db";
 import { adjustStock, saveCategory, saveProduct } from "../../db/actions";
 import { useSession } from "../../lib/session";
@@ -44,6 +45,7 @@ export default function Products() {
         actions={<>
           <Button variant="outline" onClick={exportCsv}><Download className="size-4" /> Export</Button>
           <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags className="size-4" /> Categories</Button>
+          <Link to="/app/owner/receive"><Button variant="gold"><ScanLine className="size-4" /> Receive stock</Button></Link>
           <Button onClick={() => setEdit("new")}><Plus className="size-4" /> Add product</Button>
         </>} />
 
@@ -112,7 +114,14 @@ export default function Products() {
   );
 }
 
-function ProductModal({ product, onClose, categories }: { product: Product | "new" | null; onClose: () => void; categories: { id: string; name: string }[] }) {
+export function ProductModal({ product, onClose, categories, initialBarcode, hideOpening, onSaved }: {
+  product: Product | "new" | null; onClose: () => void; categories: { id: string; name: string }[];
+  /** Pre-fill the barcode (used when an unknown item is scanned in Receive stock). */
+  initialBarcode?: string;
+  /** Hide "Opening stock" (Receive stock adds the quantity itself). */
+  hideOpening?: boolean;
+  onSaved?: (p: Product) => void;
+}) {
   const { shop, staff } = useSession();
   const toast = useToast();
   const isNew = product === "new";
@@ -120,13 +129,13 @@ function ProductModal({ product, onClose, categories }: { product: Product | "ne
   const [form, setForm] = useState<Record<string, string | boolean>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const key = product === null ? "none" : isNew ? "new" : p!.id;
+  const key = product === null ? "none" : isNew ? `new:${initialBarcode ?? ""}` : p!.id;
   const [lastKey, setLastKey] = useState("");
   if (key !== lastKey) {
     setLastKey(key);
     setErr("");
     setForm(p ? { name: p.name, barcode: p.barcode ?? "", category_id: p.category_id ?? "", price: String(p.price), cost: String(p.cost), low_stock: String(p.low_stock), unit: p.unit, active: p.active }
-      : { name: "", barcode: "", category_id: categories[0]?.id ?? "", price: "", cost: "", low_stock: "5", unit: "pc", opening: "", active: true });
+      : { name: "", barcode: initialBarcode ?? "", category_id: categories[0]?.id ?? "", price: "", cost: "", low_stock: "5", unit: "pc", opening: "", active: true });
   }
   const f = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((x) => ({ ...x, [k]: e.target.value }));
   const save = async () => {
@@ -134,9 +143,10 @@ function ProductModal({ product, onClose, categories }: { product: Product | "ne
     if (!(Number(form.price) > 0)) return setErr("Enter a selling price");
     setBusy(true);
     try {
-      await saveProduct({ id: p?.id, shop_id: shop!.id, name: String(form.name), barcode: String(form.barcode), category_id: String(form.category_id) || null,
+      const saved = await saveProduct({ id: p?.id, shop_id: shop!.id, name: String(form.name), barcode: String(form.barcode), category_id: String(form.category_id) || null,
         price: Number(form.price), cost: Number(form.cost || 0), low_stock: Number(form.low_stock || 0), unit: String(form.unit), active: Boolean(form.active) }, Number(form.opening || 0), staff?.name);
       toast(isNew ? "Product added" : "Product saved");
+      onSaved?.(saved);
       onClose();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -162,7 +172,7 @@ function ProductModal({ product, onClose, categories }: { product: Product | "ne
         </label>
         <Field label="Selling price (GH₵)" inputMode="decimal" value={String(form.price ?? "")} onChange={f("price")} placeholder="0.00" />
         <Field label="Cost price (GH₵)" inputMode="decimal" value={String(form.cost ?? "")} onChange={f("cost")} placeholder="0.00" hint="What you paid the supplier" />
-        {isNew && <Field label="Opening stock" inputMode="decimal" value={String(form.opening ?? "")} onChange={f("opening")} placeholder="0" />}
+        {isNew && !hideOpening && <Field label="Opening stock" inputMode="decimal" value={String(form.opening ?? "")} onChange={f("opening")} placeholder="0" />}
         <Field label="Low-stock alert at" inputMode="decimal" value={String(form.low_stock ?? "")} onChange={f("low_stock")} />
         <label className="block"><span className="label">Unit</span>
           <select className="input" value={String(form.unit ?? "pc")} onChange={f("unit")}>

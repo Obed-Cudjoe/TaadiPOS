@@ -57,7 +57,7 @@ When someone enters their PIN, TaadiPOS sends them to their own area:
 The owner taps **Open till** to sell and **Owner** to go back. The owner can also log in from home on their phone and watch the shop live (cloud mode).
 
 - **Sell:** tap or scan, cash keypad with quick notes, automatic change, MoMo, hold and resume, **F2** search and **F9** charge.
-- **Products:** prices, cost, margin, stock, low-stock alerts, restock and adjust history, categories, CSV export, barcode generator.
+- **Products:** prices, cost, margin, stock, low-stock alerts, restock and adjust history, **Receive stock** (scan a whole supplier delivery, and unknown barcodes become new products), categories, CSV export, barcode generator.
 - **Sales & audit:** filter by day, cashier and payment method; reprint; void (manager only), which puts the stock back.
 - **Reports:** by hour or day, payment split, top sellers, profit, by cashier, and a printable **end-of-day cash-up**.
 - **Works offline**, installs like an app, and enforces rent (reminder, then 3-day grace, then lock).

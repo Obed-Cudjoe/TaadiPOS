@@ -482,7 +482,7 @@ function DoneModal({ sale, onClose, onPrint }: { sale: Sale | null; onClose: () 
   );
 }
 
-function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: (c: string) => void }) {
+export function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: (c: string) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [err, setErr] = useState("");
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { BarChart3, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
 import { useSession } from "../lib/session";
 import { useSyncState } from "../db/sync";
 import { initials } from "../lib/format";
@@ -15,11 +15,12 @@ const NAV = [
   { to: "/app/owner", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/app/owner/sales", label: "Sales & audit", icon: Receipt },
   { to: "/app/owner/products", label: "Products & stock", icon: Package },
+  { to: "/app/owner/receive", label: "Receive stock", icon: ScanLine },
   { to: "/app/owner/reports", label: "Reports", icon: BarChart3 },
   { to: "/app/owner/staff", label: "Staff", icon: Users },
   { to: "/app/owner/settings", label: "Settings", icon: Settings },
 ];
-const MOBILE = [NAV[0]!, NAV[1]!, NAV[2]!, NAV[4]!];
+const MOBILE = [NAV[0]!, NAV[1]!, NAV[2]!, NAV[3]!];
 
 export function OwnerShell({ children }: { children: ReactNode }) {
   const { shop, staff, lockTill } = useSession();

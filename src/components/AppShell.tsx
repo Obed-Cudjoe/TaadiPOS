@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import clsx from "clsx";
 import { useLiveQuery } from "dexie-react-hooks";
-import { AlertTriangle, Clock3, CloudOff, CloudUpload, Crown, Lock, Printer, RefreshCw, ShoppingCart, Wifi } from "lucide-react";
+import { AlertTriangle, Clock3, Sparkles, CloudOff, CloudUpload, Crown, Lock, Printer, RefreshCw, ShoppingCart, Wifi } from "lucide-react";
 import { useSession } from "../lib/session";
 import { syncNow, useSyncState } from "../db/sync";
 import { connectedName, onPrinterChange } from "../hardware/printer";
 import { cedi, initials, startOfDay } from "../lib/format";
 import { OWNER_PHONE } from "../lib/config";
+import { applyUpdate, useUpdateReady } from "../lib/pwa";
 import { db } from "../db/db";
 import { Logo, Modal } from "./ui";
 import { PrinterTab } from "../pages/app/Settings";
@@ -84,6 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <RentBanner />
+        <UpdateBanner />
         {sync.error && <div className="bg-coral-50 px-4 py-1.5 text-xs font-medium text-coral-700 lg:px-6">{sync.error}</div>}
 
         <main className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">{children}</main>
@@ -126,6 +128,18 @@ export function BrandMark({ size = 44 }: { size?: number }) {
       <rect width="64" height="64" rx="16" fill="#ffffff1f" /><rect x="8" y="8" width="48" height="48" rx="12" fill="url(#bm)" />
       <path d="M20 22h24v6H35v18h-6V28h-9z" fill="#fff" /><circle cx="46" cy="44" r="5" fill="#F5B700" />
     </svg>
+  );
+}
+
+export function UpdateBanner({ className }: { className?: string }) {
+  const ready = useUpdateReady();
+  if (!ready) return null;
+  return (
+    <div className={clsx("flex items-center gap-2 bg-sea-600 px-4 py-2 text-sm font-semibold text-white lg:px-6", className)}>
+      <Sparkles className="size-4 shrink-0" />
+      <span className="min-w-0">A new version of TaadiPOS is ready. Finish what you're doing, then tap Update.</span>
+      <button onClick={applyUpdate} className="ml-auto shrink-0 rounded-lg bg-white/15 px-3 py-1 text-xs font-bold hover:bg-white/25">Update now</button>
+    </div>
   );
 }
 

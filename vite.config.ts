@@ -13,7 +13,7 @@ export default defineConfig({
     tailwindcss(),
     // Makes TaadiPOS installable ("Add to Home screen") and lets it open with no internet.
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt", // never reload mid-sale; see src/lib/pwa.ts
       includeAssets: ["favicon.svg", "robots.txt"],
       manifest: {
         name: "TaadiPOS - Point of Sale",

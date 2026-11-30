@@ -5,7 +5,7 @@ import { BarChart3, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, ScanLi
 import { useSession } from "../lib/session";
 import { useSyncState } from "../db/sync";
 import { initials } from "../lib/format";
-import { BrandMark, RentBanner, SyncPill } from "./AppShell";
+import { BrandMark, RentBanner, SyncPill, UpdateBanner } from "./AppShell";
 
 /**
  * OWNER PANEL shell — for shop owners & managers. Different look (navy + gold) and different
@@ -83,6 +83,7 @@ export function OwnerShell({ children }: { children: ReactNode }) {
         </header>
 
         <RentBanner />
+        <UpdateBanner />
         {sync.error && <div className="bg-coral-50 px-4 py-1.5 text-xs font-medium text-coral-700 lg:px-8">{sync.error}</div>}
 
         <main className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">{children}</main>

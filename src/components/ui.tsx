@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
 import { CheckCircle2, AlertTriangle, Info, X, Loader2 } from "lucide-react";
 
@@ -49,11 +49,21 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [open, onClose]);
+  const typed = useRef(false);
+  const [nudge, setNudge] = useState(false);
+  useEffect(() => { if (open) typed.current = false; }, [open]);
   if (!open) return null;
   const w = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" }[size];
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/55 p-0 backdrop-blur-sm animate-fade sm:items-center sm:p-4" onMouseDown={onClose}>
-      <div className={clsx("flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-[var(--shadow-lift)] animate-slide-up sm:rounded-3xl", w)} onMouseDown={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/55 p-0 backdrop-blur-sm animate-fade sm:items-center sm:p-4"
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        // Don't throw away a half-filled form because of a stray tap outside it
+        if (typed.current) { setNudge(true); setTimeout(() => setNudge(false), 400); return; }
+        onClose();
+      }}>
+      <div className={clsx("flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-[var(--shadow-lift)] animate-slide-up transition-transform sm:rounded-3xl", nudge && "scale-[1.02]", w)}
+        onInput={() => { typed.current = true; }} onChange={() => { typed.current = true; }}>
         {(title || subtitle) && (
           <div className="flex items-start justify-between gap-4 border-b border-navy-100 px-6 py-4">
             <div>

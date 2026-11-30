@@ -9,6 +9,7 @@ import { seedAdminDemo } from "../../db/seed";
 import { addDays, cedi, daysBetween, fmtDate, fmtPhone, toISODate, todayISO } from "../../lib/format";
 import { uuid } from "../../lib/id";
 import { linesToHtml, twoCols, type RLine } from "../../hardware/receipt";
+import { UpdateBanner } from "../../components/AppShell";
 import { Badge, Button, Empty, Field, Logo, Modal, Segmented, Stat, ToastProvider, useToast } from "../../components/ui";
 
 /** Separate auth storage so your admin login never mixes with a shop till on the same browser. */
@@ -176,6 +177,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
 
   return (
     <div className="min-h-dvh bg-[#F3F6F9]">
+      <UpdateBanner />
       <header className="bg-ocean text-white">
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-4 lg:px-8">
           <Logo light />

@@ -1,3 +1,4 @@
+import { useApplyUpdateWhenIdle } from "../../lib/pwa";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
@@ -20,6 +21,7 @@ function Frame({ children, wide }: { children: React.ReactNode; wide?: boolean }
 
 // ------------------------------------------------------------------ Shop login
 export function LoginScreen() {
+  useApplyUpdateWhenIdle();
   const { signIn } = useSession();
   const toast = useToast();
   const [email, setEmail] = useState("");
@@ -64,6 +66,7 @@ export function LoginScreen() {
 
 // ------------------------------------------------------------------ Staff PIN pad
 export function PinScreen() {
+  useApplyUpdateWhenIdle();
   const { shop, staffList, unlock, signOut, mode } = useSession();
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
@@ -160,6 +163,7 @@ function CreateOwnerPin() {
 
 // ------------------------------------------------------------------ Rent lock screen
 export function LockedScreen() {
+  useApplyUpdateWhenIdle();
   const { shop, rent, signOut, lockTill } = useSession();
   const [busy, setBusy] = useState(false);
   return (

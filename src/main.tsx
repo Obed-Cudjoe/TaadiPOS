@@ -1,14 +1,15 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import { registerSW } from "virtual:pwa-register";
+import { initPWA } from "./lib/pwa";
 import "./styles/index.css";
 import App from "./App";
 import { SessionProvider } from "./lib/session";
 import { ToastProvider } from "./components/ui";
 
 // Offline support: caches the app so the till opens even with no internet.
-registerSW({ immediate: true });
+// New versions wait until it's safe to switch (see lib/pwa.ts).
+initPWA();
 
 // Ask the browser not to wipe our offline data when storage is low.
 void navigator.storage?.persist?.();

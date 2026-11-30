@@ -4,8 +4,12 @@ import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { cloudflare } from "@cloudflare/vite-plugin";
 
+// Build stamp shown in Settings → This device and on the PIN screen, so we can tell which copy a device runs.
+const BUILD = new Date().toISOString().slice(0, 16).replace("T", " ") + " GMT";
+
 // https://vite.dev/config/
 export default defineConfig({
+  define: { __APP_BUILD__: JSON.stringify(BUILD) },
   plugins: [
     react(),
     // Builds + runs the Worker (worker/index.ts) for `cf build` / `cf deploy` and local dev.

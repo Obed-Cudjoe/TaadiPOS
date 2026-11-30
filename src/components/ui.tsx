@@ -55,7 +55,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
   if (!open) return null;
   const w = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" }[size];
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/55 p-0 backdrop-blur-sm animate-fade sm:items-center sm:p-4"
+    <div data-modal className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/55 p-0 backdrop-blur-sm animate-fade sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;
         // Don't throw away a half-filled form because of a stray tap outside it

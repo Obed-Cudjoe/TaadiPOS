@@ -25,6 +25,8 @@ export interface Shop {
   paid_until: string; // YYYY-MM-DD
   grace_days: number;
   status: "active" | "suspended";
+  /** Owner's choice: may TaadiPOS support see detailed sales (top products, staff, voids)? Totals are always visible. */
+  share_details?: boolean;
   updated_at?: string;
 }
 

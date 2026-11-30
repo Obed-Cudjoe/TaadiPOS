@@ -34,3 +34,19 @@ Security check done on 30 Nov 2026. Every protection below was tested live: 34 a
 1. Open **/admin** and click the shield in the top bar. Turn on **2-step login** with Google Authenticator. It takes 1 minute.
 2. Use a long admin password that you use nowhere else.
 3. Don't share the `secrets.local.env` file, and don't put it on GitHub. It's already git-ignored.
+
+## Owner controls & privacy (migration 0005)
+
+- **No admin-known secrets.** "New shop" creates only the login with a random one-time password
+  (e.g. `Mango-7391-Kente`). The owner must choose their own password at first sign-in
+  (`profiles.must_change_password`), then creates their own PIN. The admin never types a PIN.
+- The flag is cleared by `password_changed()` only when the stored bcrypt hash differs from the hash
+  saved when the temporary password was issued (`temp_passwords`, unreadable by any API role).
+- **Admin "Reset password"** (`/api/admin/reset-password`): platform admin (aal2 rule), same-origin,
+  rate-limited. It issues a new one-time password and the owner must change it again.
+- **Admin "Delete shop"** (`/api/admin/delete-shop`): needs the shop code typed; cascades all shop data + login.
+- **Owner:** Settings → Privacy & security → change password, sign out all other devices
+  (`signOut({scope:"others"})`), "Let support see sales details" (`shops.share_details`, which only the shop
+  itself can change; enforced by trigger), and download products/sales as CSV.
+- Devices signed out remotely return to the login screen; local data and unsent sales are kept.
+- Public `/privacy` page + printable rental agreement (Admin → Manage → Print rental agreement).

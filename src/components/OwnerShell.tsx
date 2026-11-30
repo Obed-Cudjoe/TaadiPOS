@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { BarChart3, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, KeyRound, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
 import { useSession } from "../lib/session";
 import { useSyncState } from "../db/sync";
 import { initials } from "../lib/format";
@@ -23,7 +23,7 @@ const NAV = [
 const MOBILE = [NAV[0]!, NAV[1]!, NAV[2]!, NAV[3]!];
 
 export function OwnerShell({ children }: { children: ReactNode }) {
-  const { shop, staff, lockTill } = useSession();
+  const { shop, staff, lockTill, pwState } = useSession();
   const sync = useSyncState();
   const [menu, setMenu] = useState(false);
   const loc = useLocation();
@@ -83,6 +83,11 @@ export function OwnerShell({ children }: { children: ReactNode }) {
         </header>
 
         <RentBanner />
+        {pwState === "suggested" && staff?.role === "owner" && (
+          <Link to="/app/owner/settings?tab=privacy" className="flex items-center gap-2 bg-gold-100 px-4 py-2 text-sm font-semibold text-gold-700 lg:px-8">
+            <KeyRound className="size-4 shrink-0" /> TaadiPOS set up your password. Choose your own so only you know it. <span className="ml-auto underline">Choose now</span>
+          </Link>
+        )}
         <UpdateBanner />
         {sync.error && <div className="bg-coral-50 px-4 py-1.5 text-xs font-medium text-coral-700 lg:px-8">{sync.error}</div>}
 

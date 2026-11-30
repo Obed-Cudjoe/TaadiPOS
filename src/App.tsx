@@ -4,12 +4,14 @@ import { useSession } from "./lib/session";
 import type { Role } from "./db/db";
 import { AppShell } from "./components/AppShell";
 import { OwnerShell } from "./components/OwnerShell";
-import { LockedScreen, LoginScreen, PinScreen, Splash } from "./pages/app/Gate";
+import { ChoosePasswordScreen, LockedScreen, LoginScreen, PinScreen, Splash } from "./pages/app/Gate";
 import Sell from "./pages/app/Sell";
+import { useApplyUpdateOnNavigate } from "./lib/pwa";
 
 const Landing = lazy(() => import("./pages/Landing"));
 const Admin = lazy(() => import("./pages/admin/Admin"));
 const DemoStart = lazy(() => import("./pages/DemoStart"));
+const Privacy = lazy(() => import("./pages/Privacy"));
 const ReceiveStock = lazy(() => import("./pages/owner/ReceiveStock"));
 const Products = lazy(() => import("./pages/app/Products"));
 const Sales = lazy(() => import("./pages/app/Sales"));
@@ -23,9 +25,11 @@ const Loading = () => <div className="grid h-full place-items-center p-10 text-n
 
 /** Shop login → staff PIN → rent check. Then each role goes to its own area. */
 function PosGate() {
-  const { ready, mode, staff, rent, shop } = useSession();
+  const { ready, mode, staff, rent, shop, pwState } = useSession();
+  useApplyUpdateOnNavigate();
   if (!ready) return <Splash />;
   if (mode === "none" || !shop) return <LoginScreen />;
+  if (mode === "cloud" && pwState === "required") return <ChoosePasswordScreen />;
   if (!staff) return <PinScreen />;
   if (rent?.locked) return <LockedScreen />;
   return <Outlet />;
@@ -75,6 +79,7 @@ export default function App() {
           <Route path="*" element={<RoleHome />} />
         </Route>
         <Route path="/demo" element={<DemoStart />} />
+        <Route path="/privacy" element={<Privacy />} />
         <Route path="/admin/*" element={<Admin />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

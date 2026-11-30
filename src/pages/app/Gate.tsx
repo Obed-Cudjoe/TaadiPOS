@@ -2,7 +2,7 @@ import { useApplyUpdateWhenIdle } from "../../lib/pwa";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { Delete, Lock, LogOut, MessageCircle, RefreshCw, ShieldCheck, Store, WifiOff } from "lucide-react";
+import { Delete, Eye, EyeOff, KeyRound, Lock, LogOut, MessageCircle, RefreshCw, ShieldCheck, Store, WifiOff } from "lucide-react";
 import { useSession } from "../../lib/session";
 import { CLOUD_CONFIGURED, OWNER_NAME, OWNER_PHONE } from "../../lib/config";
 import { Button, Field, Logo, useToast } from "../../components/ui";
@@ -10,6 +10,7 @@ import { fmtDate, initials, cedi } from "../../lib/format";
 import { saveStaff } from "../../db/actions";
 import { pinWaitSeconds } from "../../lib/pin";
 import { syncNow } from "../../db/sync";
+import { APP_BUILD } from "../../lib/version";
 
 function Frame({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
   return (
@@ -23,7 +24,7 @@ function Frame({ children, wide }: { children: React.ReactNode; wide?: boolean }
 // ------------------------------------------------------------------ Shop login
 export function LoginScreen() {
   useApplyUpdateWhenIdle();
-  const { signIn } = useSession();
+  const { signIn, signedOutRemotely } = useSession();
   const toast = useToast();
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
@@ -46,7 +47,12 @@ export function LoginScreen() {
       </div>
       <div className="rounded-3xl bg-white p-7 shadow-[var(--shadow-lift)]">
         <h1 className="font-display text-2xl font-extrabold text-navy-900">Open your till</h1>
-        <p className="mt-1 text-sm text-navy-400">Sign in once on this device with the shop login we gave you.</p>
+        <p className="mt-1 text-sm text-navy-400">Sign in once on this device with your shop login.</p>
+        {signedOutRemotely && (
+          <p className="mt-4 rounded-2xl bg-gold-50 p-3 text-sm text-gold-700 ring-1 ring-gold-200">
+            <b>This device was signed out</b> from another device, or the password was changed. Sign in again with the new password. Sales not yet uploaded are kept and will upload after you sign in.
+          </p>
+        )}
         {CLOUD_CONFIGURED ? (
           <form onSubmit={login} className="mt-6 space-y-4">
             <Field label="Shop email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="auntieesi@taadipos.com" />
@@ -58,7 +64,7 @@ export function LoginScreen() {
             <b>Cloud not connected yet.</b> Add your Supabase keys in <code>.env.local</code> (see README) to enable shop logins. Meanwhile, use the <Link to="/demo" className="font-bold underline">demo shop</Link>.
           </div>
         )}
-        <p className="mt-5 text-center text-xs text-navy-400">No login yet? Ask TaadiPOS to set up your shop.</p>
+        <p className="mt-5 text-center text-xs text-navy-400">No login yet? Ask TaadiPOS to set up your shop. · <Link to="/privacy" className="font-semibold text-sea-600 hover:underline">Your data &amp; privacy</Link></p>
       </div>
       <p className="mt-6 text-center text-sm text-navy-300"><Link to="/" className="hover:text-white">← Back to website</Link></p>
     </Frame>
@@ -120,6 +126,7 @@ export function PinScreen() {
           </div>
           {mode === "demo" && <p className="mt-8 rounded-xl bg-gold-400/15 p-3 text-xs text-gold-200 ring-1 ring-gold-400/30">Demo PINs — Owner 1234 · Manager 2222 · Cashier 0000</p>}
           <button onClick={() => void signOut()} className="mt-8 inline-flex items-center gap-1.5 text-xs font-semibold text-navy-300 hover:text-white"><LogOut className="size-3.5" /> Sign this device out</button>
+          <p className="mt-2 text-[11px] text-navy-400">Version {APP_BUILD}</p>
         </div>
         <div className="flex flex-col items-center p-7">
           <div className="grid size-12 place-items-center rounded-2xl bg-sea-50 text-sea-600"><Lock className="size-6" /></div>
@@ -147,6 +154,67 @@ export function PinScreen() {
   );
 }
 
+// ------------------------------------------------------------------ Choose your own password
+/** Shared by the first-sign-in screen and Settings → Privacy & security. */
+export function NewPasswordForm({ submitLabel, defaultSignOutOthers, onDone }: { submitLabel: string; defaultSignOutOthers: boolean; onDone: () => void }) {
+  const { changePassword, email } = useSession();
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [show, setShow] = useState(false);
+  const [others, setOthers] = useState(defaultSignOutOthers);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const strong = pw.length >= 10 ? 3 : pw.length >= 8 ? (/\d/.test(pw) && /[a-z]/i.test(pw) ? 2 : 1) : 0;
+  return (
+    <form className="space-y-4" onSubmit={async (e) => {
+      e.preventDefault(); setErr("");
+      if (pw.length < 8) return setErr("Use at least 8 characters");
+      if (email && pw.toLowerCase().includes(email.split("@")[0]!.toLowerCase())) return setErr("Don't use the shop email in the password");
+      if (/^(\d)\1+$|^(12345678|password|taadipos)/i.test(pw)) return setErr("That password is too easy to guess");
+      if (pw !== pw2) return setErr("The two passwords don't match");
+      setBusy(true);
+      try { await changePassword(pw, others); setPw(""); setPw2(""); onDone(); }
+      catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+    }}>
+      <input type="email" autoComplete="username" value={email ?? ""} readOnly hidden />
+      <div className="relative">
+        <Field label="New password" type={show ? "text" : "password"} autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} hint="At least 8 characters. A short sentence is easy to remember, e.g. MyShop-Opens-7am" />
+        <button type="button" onClick={() => setShow(!show)} className="absolute right-3 top-8 grid size-8 place-items-center rounded-lg text-navy-400 hover:bg-navy-50" aria-label={show ? "Hide password" : "Show password"}>{show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button>
+      </div>
+      {pw && <div className="flex items-center gap-2 text-xs"><div className="flex flex-1 gap-1">{[0, 1, 2].map((i) => <div key={i} className={clsx("h-1.5 flex-1 rounded-full", i < strong ? (strong === 3 ? "bg-sea-500" : strong === 2 ? "bg-gold-400" : "bg-coral-500") : "bg-navy-100")} />)}</div><span className="w-14 text-right font-semibold text-navy-500">{["Too short", "Weak", "Good", "Strong"][strong]}</span></div>}
+      <Field label="Type it again" type={show ? "text" : "password"} autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} error={err} />
+      <label className="flex items-start gap-2.5 rounded-xl bg-navy-50/70 p-3 text-sm">
+        <input type="checkbox" className="mt-0.5 size-4 accent-sea-600" checked={others} onChange={(e) => setOthers(e.target.checked)} />
+        <span><b>Sign out all other phones and computers</b><span className="block text-xs text-navy-500">They will need the new password. Unsent sales on them are kept and upload after they sign in.</span></span>
+      </label>
+      <Button className="w-full" size="lg" loading={busy}><KeyRound className="size-5" /> {submitLabel}</Button>
+    </form>
+  );
+}
+
+export function ChoosePasswordScreen() {
+  useApplyUpdateWhenIdle();
+  const { shop, email, signOut } = useSession();
+  const toast = useToast();
+  return (
+    <Frame>
+      <div className="rounded-3xl bg-white p-7 shadow-[var(--shadow-lift)]">
+        <div className="grid size-12 place-items-center rounded-2xl bg-sea-50 text-sea-600"><ShieldCheck className="size-7" /></div>
+        <h1 className="mt-3 font-display text-2xl font-extrabold text-navy-900">Choose your own password</h1>
+        <p className="mt-1 text-sm text-navy-500">
+          You signed in to <b>{shop?.name ?? "your shop"}</b> with a <b>temporary</b> password. Choose a new one that <b>only you know</b>.
+          It's stored scrambled, so <b>nobody can see it, not even TaadiPOS</b>.
+        </p>
+        <p className="mt-2 text-xs text-navy-400">Login: {email}</p>
+        <div className="mt-5"><NewPasswordForm submitLabel="Save my password" defaultSignOutOthers onDone={() => toast("Password saved. Only you know it now.")} /></div>
+        <p className="mt-4 text-center text-xs text-navy-400">
+          <button className="font-semibold hover:text-navy-600" onClick={() => void signOut()}>Sign out</button> · <Link to="/privacy" className="font-semibold text-sea-600 hover:underline">Your data &amp; privacy</Link>
+        </p>
+      </div>
+    </Frame>
+  );
+}
+
 function CreateOwnerPin() {
   const { shop } = useSession();
   const toast = useToast();
@@ -158,7 +226,7 @@ function CreateOwnerPin() {
       <div className="rounded-3xl bg-white p-7 shadow-[var(--shadow-lift)]">
         <ShieldCheck className="size-10 text-sea-500" />
         <h1 className="mt-3 font-display text-2xl font-extrabold">Set up the owner PIN</h1>
-        <p className="mt-1 text-sm text-navy-400">First time on {shop?.name}. Create the owner's 4-digit PIN. You can add cashiers later in Settings.</p>
+        <p className="mt-1 text-sm text-navy-400">First time on {shop?.name}. Create <b>your</b> 4-digit PIN. You'll use it every day to open the till. Only you know it; it's stored scrambled. Add cashiers later in Owner → Staff.</p>
         <div className="mt-5 space-y-4">
           <Field label="Owner name" value={name} onChange={(e) => setName(e.target.value)} />
           <Field label="4-digit PIN" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { PrivacyTab } from "./PrivacyTab";
+import { APP_BUILD } from "../../lib/version";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { Bluetooth, CalendarClock, Cable, CheckCircle2, CloudUpload, Cpu, Info, LogOut, MonitorSmartphone, Printer, RefreshCw, ScanBarcode, Smartphone, Store, Trash2, UserPlus, Usb } from "lucide-react";
+import { Bluetooth, CalendarClock, ShieldCheck, Cable, CheckCircle2, CloudUpload, Cpu, Info, LogOut, MonitorSmartphone, Printer, RefreshCw, ScanBarcode, Smartphone, Store, Trash2, UserPlus, Usb } from "lucide-react";
 import { db, getDeviceId, type Role, type Staff } from "../../db/db";
 import { saveStaff, updateShop } from "../../db/actions";
 import { syncNow, useSyncState } from "../../db/sync";
@@ -13,14 +16,17 @@ import { connectPrinter, connectedName, defaultPrinterSettings, disconnectPrinte
 import { useBarcodeScanner } from "../../hardware/scanner";
 import { Badge, Button, Field, Modal, PageHeader, Toggle, useToast } from "../../components/ui";
 
-type Tab = "shop" | "printer" | "plan" | "device";
+type Tab = "shop" | "printer" | "plan" | "privacy" | "device";
 
 export default function Settings() {
-  const [tab, setTab] = useState<Tab>("shop");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => (params.get("tab") as Tab) || "shop");
+  useEffect(() => { const t = params.get("tab") as Tab | null; if (t) setTab(t); }, [params]);
   const tabs: { k: Tab; label: string; icon: typeof Store }[] = [
     { k: "shop", label: "Shop & receipt", icon: Store },
     { k: "printer", label: "Printer & scanner", icon: Printer },
     { k: "plan", label: "Subscription", icon: CalendarClock },
+    { k: "privacy", label: "Privacy & security", icon: ShieldCheck },
     { k: "device", label: "This device", icon: MonitorSmartphone },
   ];
   return (
@@ -38,6 +44,7 @@ export default function Settings() {
           {tab === "shop" && <ShopTab />}
           {tab === "printer" && <PrinterTab />}
           {tab === "plan" && <PlanTab />}
+          {tab === "privacy" && <PrivacyTab />}
           {tab === "device" && <DeviceTab />}
         </div>
       </div>
@@ -268,6 +275,7 @@ function DeviceTab() {
         <Info2 k="Till / device ID" v={dev} />
         <Info2 k="Last synced" v={sync.lastSync ? fmtDateTime(sync.lastSync) : "—"} />
         <Info2 k="Waiting to upload" v={`${sync.pending} change(s)`} />
+        <Info2 k="App version" v={APP_BUILD} />
       </dl>
       {outbox.some((o) => o.attempts > 0) && (
         <div className="mt-4 rounded-xl bg-coral-50 p-3 text-xs text-coral-700">

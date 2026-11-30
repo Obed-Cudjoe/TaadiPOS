@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import clsx from "clsx";
-import { AlertTriangle, Banknote, Building2, ShieldAlert, TrendingUp, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
+import { AlertTriangle, Banknote, Building2, FileSignature, Settings2, ShieldAlert, TrendingUp, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
 import { CLOUD_CONFIGURED, PLANS, SUPABASE_ANON_KEY, SUPABASE_URL, type PlanKey } from "../../lib/config";
 import { db, type AdminRent, type AdminShop, type Lead } from "../../db/db";
 import { seedAdminDemo } from "../../db/seed";
@@ -12,6 +12,7 @@ import { linesToHtml, twoCols, type RLine } from "../../hardware/receipt";
 import { UpdateBanner } from "../../components/AppShell";
 import { Badge, Button, Empty, Field, Logo, Modal, Segmented, Stat, ToastProvider, useToast } from "../../components/ui";
 import { SalesTab, ago, demoSalesApi, periodRange, type SalesApi, type ShopSalesRow } from "./AdminSales";
+import { DeleteShopSection, HandoverModal, ResetPasswordModal, printAgreement, type Handover } from "./AdminOwnerAccess";
 import { SecondStepForm, TwoStepModal, needsSecondStep } from "./AdminSecurity";
 
 /** Separate auth storage so your admin login never mixes with a shop till on the same browser. */
@@ -27,10 +28,18 @@ interface Api extends SalesApi {
   recordRent(shop: AdminShop, amount: number, months: number, by: string, note: string): Promise<void>;
   setStatus(shop: AdminShop, status: AdminShop["status"]): Promise<void>;
   updateShop(shop: AdminShop, patch: Partial<AdminShop>): Promise<void>;
-  createShop(input: NewShopInput): Promise<void>;
+  createShop(input: NewShopInput): Promise<Creds>;
+  resetPassword(shop: AdminShop): Promise<Creds>;
+  deleteShop(shop: AdminShop, confirmCode: string): Promise<void>;
+  loginStatus(): Promise<Map<string, LoginStatus>>;
   setLead(id: string, status: Lead["status"]): Promise<void>;
 }
-interface NewShopInput { name: string; code: string; area: string; owner_name: string; phone: string; plan: PlanKey; monthly_fee: number; trial_days: number; email: string; password: string; owner_pin: string }
+interface NewShopInput { name: string; code: string; area: string; owner_name: string; phone: string; plan: PlanKey; monthly_fee: number; trial_days: number; email: string }
+interface Creds { email: string; temp_password: string }
+interface LoginStatus { email: string; must_change_password: boolean; last_sign_in_at: string | null }
+
+/** Demo only: a fake temporary password in the same style the server makes. */
+const demoTemp = () => `Mango-${1000 + Math.floor(Math.random() * 9000)}-Kente`;
 
 const addMonths = (iso: string, m: number) => { const d = new Date(iso + "T00:00:00"); d.setMonth(d.getMonth() + m); return toISODate(d); };
 
@@ -50,12 +59,28 @@ const demoApi: Api = {
   async createShop(i) {
     await db.adminShops.add({ id: uuid(), name: i.name, code: i.code, area: i.area, owner_name: i.owner_name, phone: i.phone, plan: i.plan, monthly_fee: i.monthly_fee,
       paid_until: toISODate(addDays(new Date(), i.trial_days)), grace_days: 3, status: "active", receipt_width: 58, created_at: new Date().toISOString() });
+    return { email: i.email || `${i.code.toLowerCase()}@taadipos.com`, temp_password: demoTemp() };
   },
+  async resetPassword(shop) { return { email: `${shop.code.toLowerCase()}@taadipos.com`, temp_password: demoTemp() }; },
+  async deleteShop(shop, code) {
+    if (code !== shop.code) throw new Error(`Type the shop code ${shop.code} to confirm`);
+    await db.adminShops.delete(shop.id);
+    await db.adminRent.where("shop_id").equals(shop.id).delete();
+  },
+  async loginStatus() { return new Map(); },
   async setLead(id, status) { await db.leads.update(id, { status }); },
 };
 
 const cloudApi = (sb: SupabaseClient): Api => {
   const ok = <T,>(r: { data: T; error: { message: string } | null }) => { if (r.error) throw new Error(r.error.message); return r.data; };
+  /** Calls our Cloudflare Worker with the admin's own login token. */
+  const post = async <T = unknown,>(url: string, body: unknown): Promise<T> => {
+    const { data } = await sb.auth.getSession();
+    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${data.session?.access_token}` }, body: JSON.stringify(body) });
+    const j = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) throw new Error(j.error || `Server error ${res.status}. Is the Cloudflare Worker deployed?`);
+    return j;
+  };
   return {
     shops: async () => (ok(await sb.from("shops").select("*").order("name")) as AdminShop[]).map((s) => ({ ...s, monthly_fee: Number(s.monthly_fee) })),
     rent: async () => (ok(await sb.from("rent_payments").select("*").order("created_at", { ascending: false }).limit(500)) as AdminRent[]).map((r) => ({ ...r, amount: Number(r.amount) })),
@@ -63,11 +88,13 @@ const cloudApi = (sb: SupabaseClient): Api => {
     async recordRent(shop, amount, months, by, note) { ok(await sb.rpc("admin_record_rent", { p_shop: shop.id, p_amount: amount, p_months: months, p_received_by: by, p_note: note })); },
     async setStatus(shop, status) { ok(await sb.from("shops").update({ status }).eq("id", shop.id)); },
     async updateShop(shop, patch) { ok(await sb.from("shops").update(patch).eq("id", shop.id)); },
-    async createShop(input) {
-      const { data } = await sb.auth.getSession();
-      const res = await fetch("/api/admin/create-shop", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${data.session?.access_token}` }, body: JSON.stringify(input) });
-      const j = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(j.error || `Server error ${res.status}. Is the Cloudflare Function deployed?`);
+    async createShop(input) { return post<Creds>("/api/admin/create-shop", input); },
+    async resetPassword(shop) { return post<Creds>("/api/admin/reset-password", { shop_id: shop.id }); },
+    async deleteShop(shop, confirm_code) { await post("/api/admin/delete-shop", { shop_id: shop.id, confirm_code }); },
+    async loginStatus() {
+      const { data, error } = await sb.rpc("admin_login_status");
+      if (error) return new Map();
+      return new Map(((data ?? []) as (LoginStatus & { shop_id: string })[]).map((r) => [r.shop_id, r]));
     },
     async setLead(id, status) { ok(await sb.from("leads").update({ status }).eq("id", id)); },
     async salesOverview(from, to) {
@@ -190,10 +217,13 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
   const [pay, setPay] = useState<AdminShop | null>(null);
   const [edit, setEdit] = useState<AdminShop | null>(null);
   const [create, setCreate] = useState(false);
+  const [handover, setHandover] = useState<Handover | null>(null);
+  const [resetFor, setResetFor] = useState<AdminShop | null>(null);
+  const [logins, setLogins] = useState<Map<string, LoginStatus>>(new Map());
   const [pwOpen, setPwOpen] = useState(false);
 
   const load = useCallback(async () => {
-    try { const [a, b, c] = await Promise.all([api.shops(), api.rent(), api.leads()]); setShops(a); setRent(b); setLeads(c); }
+    try { const [a, b, c, d] = await Promise.all([api.shops(), api.rent(), api.leads(), api.loginStatus()]); setShops(a); setRent(b); setLeads(c); setLogins(d); }
     catch (e) { toast((e as Error).message, "error"); }
   }, [api, toast]);
   useEffect(() => { void load(); }, [load]);
@@ -302,13 +332,16 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
                       </button>
                     );
                   })()}
+                  {logins.get(s.id)?.must_change_password && (
+                    <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-gold-50 px-2.5 py-1.5 text-xs font-semibold text-gold-700 ring-1 ring-gold-200"><KeyRound className="size-3.5" /> Owner hasn't chosen their own password yet</p>
+                  )}
                   <p className="mt-2 text-xs text-navy-400">{st.days >= 0 ? `${st.days} day(s) left` : `${-st.days} day(s) overdue${st.state === "grace" ? ` · locks in ${s.grace_days + st.days} day(s)` : ""}`} · {fmtPhone(s.phone)}</p>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Button size="sm" onClick={() => setPay(s)}><Banknote className="size-4" /> Record cash</Button>
                     {s.status === "active"
                       ? <Button size="sm" variant="outline" onClick={async () => { if (confirm(`Lock ${s.name}'s till now?`)) { await api.setStatus(s, "suspended"); void load(); toast("Till locked"); } }}><PauseCircle className="size-4" /> Lock</Button>
                       : <Button size="sm" variant="soft" onClick={async () => { await api.setStatus(s, "active"); void load(); toast("Till unlocked"); }}><PlayCircle className="size-4" /> Unlock</Button>}
-                    <Button size="sm" variant="ghost" onClick={() => setEdit(s)}>Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEdit(s)}><Settings2 className="size-4" /> Manage</Button>
                     {wa && <a className="ml-auto grid size-9 place-items-center rounded-lg bg-[#25D366]/10 text-[#128C7E] hover:bg-[#25D366]/20" target="_blank" rel="noreferrer" title="WhatsApp reminder"
                       href={`https://wa.me/${wa}?text=${encodeURIComponent(`Hello ${s.owner_name ?? ""}, your TaadiPOS rent of GH₵ ${s.monthly_fee} for ${s.name} ${st.days < 0 ? "is overdue" : `is due on ${fmtDate(s.paid_until)}`}. I'll pass by to collect. Thank you!`)}`}><MessageCircle className="size-4" /></a>}
                   </div>
@@ -354,8 +387,18 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
       </main>
 
       <PayModal shop={pay} onClose={() => setPay(null)} onSave={async (amount, months, by, note) => { await api.recordRent(pay!, amount, months, by, note); toast("Rent recorded. Till extended."); void load(); }} />
-      <EditShop shop={edit} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }} />
-      <CreateShop open={create} source={source} onClose={() => setCreate(false)} onSave={async (i) => { await api.createShop(i); toast("Shop created"); void load(); }} />
+      <EditShop shop={edit} login={edit ? logins.get(edit.id) : undefined} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }}
+        onReset={() => { setResetFor(edit); setEdit(null); }}
+        onDelete={async (code) => { const n = edit!.name; await api.deleteShop(edit!, code); setEdit(null); toast(`${n} deleted`); void load(); }} />
+      <CreateShop open={create} source={source} onClose={() => setCreate(false)} onSave={async (i) => {
+        const c = await api.createShop(i); toast("Shop created"); void load();
+        setHandover({ shop: { name: i.name, code: i.code, owner_name: i.owner_name, phone: i.phone }, email: c.email, temp_password: c.temp_password, reason: "new" });
+      }} />
+      <ResetPasswordModal shop={resetFor} onClose={() => setResetFor(null)} onConfirm={async () => {
+        const s = resetFor!; const c = await api.resetPassword(s); setResetFor(null); void load();
+        setHandover({ shop: s, email: c.email, temp_password: c.temp_password, reason: "reset" });
+      }} />
+      <HandoverModal h={handover} onClose={() => setHandover(null)} />
       {source === "cloud" && <TwoStepModal sb={adminSb!} open={mfaOpen} onClose={() => setMfaOpen(false)} toast={toast} />}
       <ChangePassword open={pwOpen} onClose={() => setPwOpen(false)} onDone={() => { setPwOpen(false); toast("Password changed"); }} />
     </div>
@@ -407,12 +450,23 @@ function PayModal({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: 
   );
 }
 
-function EditShop({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: () => void; onSave: (p: Partial<AdminShop>) => Promise<void> }) {
+function EditShop({ shop, login, onClose, onSave, onReset, onDelete }: { shop: AdminShop | null; login?: LoginStatus; onClose: () => void; onSave: (p: Partial<AdminShop>) => Promise<void>; onReset: () => void; onDelete: (code: string) => Promise<void> }) {
   const [f, setF] = useState<Partial<AdminShop>>({});
   useEffect(() => { if (shop) setF({ name: shop.name, area: shop.area, owner_name: shop.owner_name, phone: shop.phone, plan: shop.plan, monthly_fee: shop.monthly_fee, grace_days: shop.grace_days, paid_until: shop.paid_until }); }, [shop]);
   if (!shop) return null;
   return (
-    <Modal open onClose={onClose} title={`Edit ${shop.name}`} footer={<Button onClick={async () => { await onSave({ ...f, monthly_fee: Number(f.monthly_fee), grace_days: Number(f.grace_days) }); onClose(); }}>Save</Button>}>
+    <Modal open onClose={onClose} size="lg" title={shop.name} subtitle={`Code ${shop.code}${login ? ` · login ${login.email}` : ""}`} footer={<Button onClick={async () => { await onSave({ ...f, monthly_fee: Number(f.monthly_fee), grace_days: Number(f.grace_days) }); onClose(); }}>Save changes</Button>}>
+      <div className="mb-5 grid gap-2 sm:grid-cols-2">
+        <button onClick={onReset} className="flex items-start gap-3 rounded-2xl p-3 text-left ring-1 ring-navy-100 hover:bg-navy-50/60">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gold-100 text-gold-700"><KeyRound className="size-4" /></span>
+          <span><b className="block text-sm">Reset password</b><span className="text-xs text-navy-500">Owner forgot it? Give a one-time password. They choose a new one.</span></span>
+        </button>
+        <button onClick={() => printAgreement({ ...shop, ...f } as AdminShop)} className="flex items-start gap-3 rounded-2xl p-3 text-left ring-1 ring-navy-100 hover:bg-navy-50/60">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sea-100 text-sea-700"><FileSignature className="size-4" /></span>
+          <span><b className="block text-sm">Print rental agreement</b><span className="text-xs text-navy-500">A4, 2 copies to sign: rent, lock rules, data &amp; privacy promises.</span></span>
+        </button>
+      </div>
+      {login && <p className="-mt-2 mb-4 text-xs text-navy-500">{login.must_change_password ? "⚠ The owner hasn't chosen their own password yet." : "✓ The owner has chosen their own password (you can't see it)."}{login.last_sign_in_at ? ` Last sign-in ${fmtDate(login.last_sign_in_at)}.` : " Never signed in."}</p>}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Shop name" value={f.name ?? ""} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <Field label="Area" value={f.area ?? ""} onChange={(e) => setF({ ...f, area: e.target.value })} />
@@ -427,6 +481,7 @@ function EditShop({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: 
         <Field label="Grace days before lock" inputMode="numeric" value={String(f.grace_days ?? "")} onChange={(e) => setF({ ...f, grace_days: Number(e.target.value) })} />
         <Field label="Paid until (manual fix)" type="date" value={f.paid_until ?? ""} onChange={(e) => setF({ ...f, paid_until: e.target.value })} />
       </div>
+      <DeleteShopSection shop={shop} onDelete={onDelete} />
     </Modal>
   );
 }
@@ -458,17 +513,17 @@ function ChangePassword({ open, onClose, onDone }: { open: boolean; onClose: () 
 }
 
 function CreateShop({ open, source, onClose, onSave }: { open: boolean; source: Source; onClose: () => void; onSave: (i: NewShopInput) => Promise<void> }) {
-  const blank: NewShopInput = { name: "", code: "", area: "Takoradi", owner_name: "", phone: "", plan: "standard", monthly_fee: PLANS.standard.fee, trial_days: 14, email: "", password: "", owner_pin: "" };
+  const blank: NewShopInput = { name: "", code: "", area: "Takoradi", owner_name: "", phone: "", plan: "standard", monthly_fee: PLANS.standard.fee, trial_days: 14, email: "" };
   const [f, setF] = useState<NewShopInput>(blank);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const set = (k: keyof NewShopInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   return (
-    <Modal open={open} onClose={onClose} size="lg" title="Add a new shop" subtitle="Creates the shop, its login and the owner's PIN."
+    <Modal open={open} onClose={onClose} size="lg" title="Add a new shop" subtitle="Creates the shop and its login. You get a one-time password to give the owner."
       footer={<Button loading={busy} onClick={async () => {
         setErr("");
         if (!f.name || !f.code) return setErr("Shop name and code are required");
-        if (source === "cloud" && (!f.email || f.password.length < 8 || !/^\d{4}$/.test(f.owner_pin))) return setErr("Email, password (8+ chars) and a 4-digit owner PIN are required");
+        if (source === "cloud" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) return setErr("Enter the login email for this shop");
         setBusy(true);
         try { await onSave({ ...f, code: f.code.toUpperCase(), monthly_fee: Number(f.monthly_fee), trial_days: Number(f.trial_days) }); setF(blank); onClose(); }
         catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
@@ -493,11 +548,9 @@ function CreateShop({ open, source, onClose, onSave }: { open: boolean; source: 
       {source === "cloud" && (
         <>
           <h3 className="mb-3 mt-6 text-sm font-bold uppercase tracking-wider text-navy-400">Till login</h3>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Login email" type="email" value={f.email} onChange={set("email")} placeholder="blessedhands@taadipos.com" />
-            <Field label="Password" value={f.password} onChange={set("password")} hint="8+ characters" />
-            <Field label="Owner PIN" value={f.owner_pin} onChange={set("owner_pin")} inputMode="numeric" maxLength={4} />
-          </div>
+          <Field label="Login email" type="email" value={f.email} onChange={set("email")} placeholder="blessedhands@taadipos.com" />
+          <p className="mt-3 flex gap-2 rounded-xl bg-sea-50 p-3 text-sm text-sea-800"><ShieldCheck className="mt-0.5 size-4 shrink-0" />
+            <span>No password or PIN to type. TaadiPOS makes a <b>one-time password</b> for you to hand over. At first sign-in the owner chooses their own password and their own PIN, which nobody else knows, not even you.</span></p>
         </>
       )}
       {err && <p className="mt-4 rounded-xl bg-coral-50 p-3 text-sm text-coral-700">{err}</p>}

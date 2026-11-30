@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { AlertTriangle, Banknote, ChevronRight, Clock3, Smartphone, TrendingUp, Trophy, Undo2, Users } from "lucide-react";
+import { AlertTriangle, Banknote, ChevronRight, Clock3, Lock, Smartphone, TrendingUp, Trophy, Undo2, Users } from "lucide-react";
 import type { AdminShop } from "../../db/db";
 import { addDays, cedi, fmtDate, fmtTime, startOfDay } from "../../lib/format";
 import { Badge, Empty, Modal, Segmented, Stat } from "../../components/ui";
@@ -16,6 +16,8 @@ export interface ShopSalesRow {
   last_sale_at: string | null; last_sync_at: string | null;
 }
 export interface ShopSalesDetail {
+  /** The owner chose "totals only" in Settings → Privacy & security. */
+  details_hidden?: boolean;
   daily: { day: string; count: number; revenue: number }[];
   hours: { hour: number; count: number; revenue: number }[];
   top_products: { name: string; qty: number; revenue: number }[];
@@ -201,6 +203,9 @@ function ShopSalesModal({ api, shop, period, onClose }: { api: SalesApi; shop: A
             <div className="mt-1 flex justify-between text-[10px] text-navy-400"><span>{fmtDate(days[0]!.day)}</span><span>{fmtDate(days[days.length - 1]!.day)}</span></div>
           </section>
 
+          {d.details_hidden && (
+            <p className="flex items-center gap-2 rounded-xl bg-navy-50 p-3 text-sm text-navy-600"><Lock className="size-4 shrink-0" /> This owner shares <b>totals only</b>. Products, staff and cancelled sales are private (their choice in Settings).</p>
+          )}
           <div className="grid gap-5 lg:grid-cols-2">
             <section>
               <h3 className="font-bold text-navy-900">Busiest hours {busiest.h >= 0 && <span className="text-sm font-normal text-navy-500">· peak {busiest.h}:00–{busiest.h + 1}:00</span>}</h3>
@@ -219,7 +224,7 @@ function ShopSalesModal({ api, shop, period, onClose }: { api: SalesApi; shop: A
                 {d.staff.map((s) => (
                   <li key={s.staff_name} className="flex justify-between rounded-lg bg-navy-50/60 px-3 py-1.5"><span className="font-semibold">{s.staff_name}</span><span className="text-navy-500">{s.count} sales · <b className="text-navy-800">{cedi(Number(s.revenue))}</b></span></li>
                 ))}
-                {d.staff.length === 0 && <li className="text-navy-400">No sales in this period.</li>}
+                {d.staff.length === 0 && <li className="text-navy-400">{d.details_hidden ? "Private (owner's choice)." : "No sales in this period."}</li>}
               </ul>
             </section>
           </div>
@@ -231,7 +236,7 @@ function ShopSalesModal({ api, shop, period, onClose }: { api: SalesApi; shop: A
                 {d.top_products.map((t, i) => (
                   <li key={t.name} className="flex items-center gap-2"><span className="w-5 text-right text-xs text-navy-400">{i + 1}.</span><span className="min-w-0 flex-1 truncate">{t.name}</span><span className="text-xs text-navy-400">{Number(t.qty)} sold</span><b className="whitespace-nowrap text-right tabular">{cedi(Number(t.revenue))}</b></li>
                 ))}
-                {d.top_products.length === 0 && <li className="text-navy-400">No sales in this period.</li>}
+                {d.top_products.length === 0 && <li className="text-navy-400">{d.details_hidden ? "Private (owner's choice)." : "No sales in this period."}</li>}
               </ol>
             </section>
             <section>
@@ -243,7 +248,7 @@ function ShopSalesModal({ api, shop, period, onClose }: { api: SalesApi; shop: A
                     <div className="text-xs text-navy-400">{fmtDate(v.created_at)} {fmtTime(v.created_at)}{v.void_reason ? ` · "${v.void_reason}"` : ""}</div>
                   </li>
                 ))}
-                {d.voids.length === 0 && <li className="text-navy-400">None. Good sign.</li>}
+                {d.voids.length === 0 && <li className="text-navy-400">{d.details_hidden ? "Private (owner's choice)." : "None. Good sign."}</li>}
               </ul>
               {d.voids.length >= 3 && <p className="mt-2 text-xs text-coral-600">Many voids can mean a cashier is cancelling sales after taking the money. Mention it to the owner.</p>}
             </section>

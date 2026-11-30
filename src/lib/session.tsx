@@ -10,6 +10,9 @@ import { upgradeStaffPin } from "../db/actions";
 import { daysBetween, toISODate } from "./format";
 
 export type Mode = "none" | "demo" | "cloud";
+/** ok = the owner chose their own password · required = signed in with a TEMPORARY password (blocks the till)
+ *  · suggested = already signed in when TaadiPOS flagged the password (owner gets a reminder, the till keeps selling) */
+export type PwState = "ok" | "required" | "suggested";
 
 export interface RentState {
   locked: boolean;
@@ -32,6 +35,12 @@ interface SessionCtx {
   exitDemo: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  pwState: PwState;
+  /** Choose a new password. Optionally sign out every other phone/computer using this shop login. */
+  changePassword: (password: string, signOutOthers: boolean) => Promise<void>;
+  signOutOthers: () => Promise<void>;
+  /** True when this device was signed out from another device (or the session was cancelled). */
+  signedOutRemotely: boolean;
   unlock: (pin: string) => Promise<boolean>;
   lockTill: () => void;
 }
@@ -53,6 +62,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<Mode>("none");
   const [staffId, setStaffId] = useState<string | null>(() => sessionStorage.getItem("taadi-staff"));
   const [email, setEmail] = useState<string | null>(null);
+  const [pwState, setPwState] = useState<PwState>("ok");
+  const [signedOutRemotely, setSignedOutRemotely] = useState(false);
+  const mineSignOut = useRef(false);
+
+  /** Asks the server whether this login still uses a temporary password. Offline = keep what we know. */
+  const checkAccount = useCallback(async (fresh: boolean) => {
+    if (!supabase) return;
+    const { data, error } = await supabase.rpc("my_account");
+    if (error || !data) return;
+    const must = !!(data as { must_change_password?: boolean }).must_change_password;
+    const stored = await getMeta<PwState>("pwState", "ok");
+    const next: PwState = !must ? "ok" : fresh || stored === "required" ? "required" : "suggested";
+    await setMeta("pwState", next);
+    setPwState(next);
+  }, []);
 
   // Keep the last known shop/staff while signed in, so a background sync or a slow database read can
   // NEVER flash the login/PIN screen and wipe what someone is typing.
@@ -72,12 +96,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const m = await getMeta<Mode>("mode", "none");
       if (m === "cloud" && supabase) {
         const { data } = await supabase.auth.getSession(); // works offline (stored on device)
-        if (data.session) { setEmail(data.session.user.email ?? null); setMode("cloud"); startSyncLoop(); }
-        else setMode("none");
+        if (data.session) {
+          setEmail(data.session.user.email ?? null); setMode("cloud"); startSyncLoop();
+          setPwState(await getMeta<PwState>("pwState", "ok"));
+          void checkAccount(false);
+        } else {
+          // The saved login was cancelled (signed out from another device / password reset) while the app was closed.
+          // Keep local data + unsent sales; signing in again to the same shop uploads them.
+          await setMeta("mode", "none");
+          if ((await db.shop.count()) > 0) setSignedOutRemotely(true);
+          setMode("none");
+        }
       } else if (m === "demo" && (await db.shop.count()) > 0) setMode("demo");
       else setMode("none");
       setReady(true);
     })();
+  }, [checkAccount]);
+
+  // Re-check every 15 minutes (cheap) so a reset done by TaadiPOS reaches tills that stay open all day.
+  useEffect(() => {
+    if (mode !== "cloud") return;
+    const t = setInterval(() => void checkAccount(false), 15 * 60_000);
+    return () => clearInterval(t);
+  }, [mode, checkAccount]);
+
+  // Signed out from ANOTHER device ("Sign out all other devices") → back to the login screen.
+  // Local data and unsent sales are KEPT; signing in again to the same shop uploads them.
+  useEffect(() => {
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== "SIGNED_OUT") return;
+      if (mineSignOut.current) { mineSignOut.current = false; return; }
+      void (async () => {
+        if ((await getMeta<Mode>("mode", "none")) !== "cloud") return;
+        await setMeta("mode", "none");
+        sessionStorage.removeItem("taadi-staff");
+        setStaffId(null);
+        setSignedOutRemotely(true);
+        setMode("none");
+      })();
+    });
+    return () => data.subscription.unsubscribe();
   }, []);
 
   const startDemo = useCallback(async () => {
@@ -99,12 +158,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!supabase) throw new Error("Cloud is not configured. Add your Supabase keys or use the demo.");
     const { data, error } = await supabase.auth.signInWithPassword({ email: em.trim(), password });
     if (error) throw new Error(error.message === "Invalid login credentials" ? "Wrong email or password." : error.message);
-    const { data: prof } = await supabase.from("profiles").select("shop_id").eq("user_id", data.user.id).maybeSingle();
-    if (!prof) { await supabase.auth.signOut(); throw new Error("This login is not linked to any shop yet. Contact TaadiPOS support."); }
+    const { data: prof } = await supabase.from("profiles").select("shop_id,must_change_password").eq("user_id", data.user.id).maybeSingle();
+    if (!prof) { mineSignOut.current = true; await supabase.auth.signOut(); throw new Error("This login is not linked to any shop yet. Contact TaadiPOS support."); }
     const current = await db.shop.toCollection().first();
     if (!current || current.id !== prof.shop_id) await clearLocalShopData();
     await setMeta("mode", "cloud");
     setEmail(data.user.email ?? null);
+    const pw: PwState = (prof as { must_change_password?: boolean }).must_change_password ? "required" : "ok";
+    await setMeta("pwState", pw);
+    setPwState(pw);
+    setSignedOutRemotely(false);
     await syncNow({ full: true });
     startSyncLoop();
     setMode("cloud");
@@ -113,11 +176,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const pending = await db.outbox.count();
     if (pending > 0 && !confirm(`${pending} change(s) have not uploaded yet. Signing out now will LOSE them. Continue?`)) return;
-    if (supabase) await supabase.auth.signOut();
+    if (supabase) { mineSignOut.current = true; await supabase.auth.signOut(); }
     await clearLocalShopData();
+    await setMeta("pwState", "ok");
+    setPwState("ok");
     sessionStorage.removeItem("taadi-staff");
     setStaffId(null);
     setMode("none");
+  }, []);
+
+  const changePassword = useCallback(async (password: string, others: boolean) => {
+    if (!supabase) throw new Error("Needs internet");
+    if (!navigator.onLine) throw new Error("You're offline. Connect to data or Wi-Fi to change the password.");
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) {
+      const m = error.message.toLowerCase();
+      throw new Error(m.includes("different") ? "Choose a NEW password, not the temporary one." : m.includes("weak") || m.includes("short") ? "That password is too weak. Make it longer." : error.message);
+    }
+    const { data: cleared, error: e2 } = await supabase.rpc("password_changed");
+    if (e2) throw new Error(e2.message);
+    if (cleared === false) throw new Error("Choose a NEW password, not the temporary one.");
+    if (others) await supabase.auth.signOut({ scope: "others" });
+    await setMeta("pwState", "ok");
+    setPwState("ok");
+  }, []);
+
+  const signOutOthers = useCallback(async () => {
+    if (!supabase) throw new Error("Needs internet");
+    const { error } = await supabase.auth.signOut({ scope: "others" });
+    if (error) throw new Error(error.message);
   }, []);
 
   const unlock = useCallback(async (pin: string) => {
@@ -140,7 +227,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const rent = useMemo(() => computeRent(shop), [shop]);
 
   return (
-    <Ctx.Provider value={{ ready, mode, shop, staff, staffList, email, rent, can, startDemo, exitDemo, signIn, signOut, unlock, lockTill }}>
+    <Ctx.Provider value={{ ready, mode, shop, staff, staffList, email, rent, can, startDemo, exitDemo, signIn, signOut, pwState, changePassword, signOutOthers, signedOutRemotely, unlock, lockTill }}>
       {children}
     </Ctx.Provider>
   );

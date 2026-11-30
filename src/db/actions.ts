@@ -190,6 +190,7 @@ export async function updateShop(patch: Partial<Shop>) {
     receipt_header: patch.receipt_header ?? shop.receipt_header,
     receipt_footer: patch.receipt_footer ?? shop.receipt_footer,
     receipt_width: patch.receipt_width ?? shop.receipt_width,
+    share_details: patch.share_details ?? shop.share_details ?? true,
   };
   await db.shop.update(shop.id, allowed);
   await enqueue("update_shop", { id: shop.id, ...allowed });

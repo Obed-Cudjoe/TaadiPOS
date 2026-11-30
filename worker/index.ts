@@ -9,6 +9,7 @@
  * Deploy:  npx.cmd --yes node@22 node_modules/cf/bin/cf deploy --secrets-file secrets.local.env
  */
 import { createShop, type Env } from "./create-shop";
+import { deleteShop, resetPassword } from "./shop-admin";
 import { json } from "./security";
 
 const isLocal = (h: string) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(h);
@@ -24,9 +25,15 @@ export default {
       return new Response(null, { status: 301, headers: { location: url.toString(), "cache-control": "max-age=3600" } });
     }
 
-    if (url.pathname === "/api/admin/create-shop") {
+    const admin: Record<string, (r: Request, e: Env) => Promise<Response>> = {
+      "/api/admin/create-shop": createShop,
+      "/api/admin/reset-password": resetPassword,
+      "/api/admin/delete-shop": deleteShop,
+    };
+    const handler = admin[url.pathname];
+    if (handler) {
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, { allow: "POST" });
-      try { return await createShop(request, env); }
+      try { return await handler(request, env); }
       catch { return json({ error: "Server error. Try again." }, 500); }
     }
     if (url.pathname === "/api/health") return json({ ok: true, app: "TaadiPOS" });

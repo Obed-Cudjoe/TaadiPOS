@@ -364,6 +364,7 @@ function Footer() {
         <p className="text-sm">Point-of-sale for Ghana's busy shops. Proudly made in Takoradi 🇬🇭</p>
         <div className="ml-auto flex gap-5 text-sm">
           <Link to="/app" className="hover:text-white">Shop login</Link>
+          <Link to="/privacy" className="hover:text-white">Your data &amp; privacy</Link>
           <Link to="/admin" className="hover:text-white">Admin</Link>
           <a href="#pricing" className="hover:text-white">Pricing</a>
         </div>

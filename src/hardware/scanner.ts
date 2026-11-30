@@ -37,30 +37,146 @@ export function useBarcodeScanner(onScan: (code: string) => void, enabled = true
   }, [enabled]);
 }
 
-/** Camera scanning (Chrome on Android) for shops without a scanner yet. */
-export const cameraScanSupported = () => typeof window !== "undefined" && "BarcodeDetector" in window;
+/**
+ * CAMERA SCANNING — works with a phone camera, a laptop webcam, or a USB webcam.
+ * • Android Chrome: uses the phone's built-in barcode reader (fast, no download).
+ * • Laptops, iPhones, Windows, etc.: uses ZXing (zxing-cpp compiled to WebAssembly), bundled
+ *   with TaadiPOS and cached for offline use. It loads only when the camera is opened.
+ * Needs HTTPS (the live site) or localhost.
+ */
+export const cameraScanSupported = () =>
+  typeof navigator !== "undefined" && !!navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function";
 
+type Detect = (video: HTMLVideoElement) => Promise<string | null>;
 interface DetectedBarcode { rawValue: string }
-interface BarcodeDetectorLike { detect(src: CanvasImageSource): Promise<DetectedBarcode[]> }
+interface BarcodeDetectorCtor {
+  new (o: { formats: string[] }): { detect(src: CanvasImageSource): Promise<DetectedBarcode[]> };
+  getSupportedFormats(): Promise<string[]>;
+}
+const NATIVE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf", "qr_code"];
 
-export async function startCameraScan(video: HTMLVideoElement, onCode: (c: string) => void): Promise<() => void> {
-  const Detector = (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => BarcodeDetectorLike }).BarcodeDetector;
-  const detector = new Detector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code"] });
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-  video.srcObject = stream;
-  await video.play();
-  let stop = false;
-  let lastCode = "";
-  let lastAt = 0;
-  const tick = async () => {
-    if (stop) return;
-    try {
-      const codes = await detector.detect(video);
-      const c = codes[0]?.rawValue;
-      if (c && (c !== lastCode || Date.now() - lastAt > 2000)) { lastCode = c; lastAt = Date.now(); onCode(c); }
-    } catch { /* frame not ready */ }
-    setTimeout(tick, 180);
-  };
-  void tick();
-  return () => { stop = true; stream.getTracks().forEach((t) => t.stop()); };
+async function nativeDetector(): Promise<Detect | null> {
+  const BD = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
+  if (!BD) return null;
+  try {
+    const supported = await BD.getSupportedFormats();
+    if (!supported.includes("ean_13")) return null; // some desktop builds expose it with no formats
+    const d = new BD({ formats: NATIVE_FORMATS.filter((f) => supported.includes(f)) });
+    return async (video) => (await d.detect(video))[0]?.rawValue ?? null;
+  } catch { return null; }
+}
+
+let wasmReady: Promise<Detect> | null = null;
+function wasmDetector(): Promise<Detect> {
+  wasmReady ??= (async () => {
+    const [{ prepareZXingModule, readBarcodes }, { default: wasmUrl }] = await Promise.all([
+      import("zxing-wasm/reader"),
+      import("zxing-wasm/reader/zxing_reader.wasm?url"),
+    ]);
+    await prepareZXingModule({
+      overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? wasmUrl : prefix + path) },
+      fireImmediately: true,
+    });
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    let flip = false;
+    return async (video: HTMLVideoElement) => {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (!vw || !vh) return null;
+      // Scale to at most 1280px wide: enough detail for EAN-13, fast on old laptops
+      const scale = Math.min(1, 1280 / vw);
+      const w = Math.round(vw * scale), h = Math.round(vh * scale);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      // Every other frame, read a mirror image too: people often hold items up to a selfie webcam backwards
+      flip = !flip;
+      ctx.setTransform(flip ? -1 : 1, 0, 0, 1, flip ? w : 0, 0);
+      ctx.drawImage(video, 0, 0, w, h);
+      const results = await readBarcodes(ctx.getImageData(0, 0, w, h), {
+        formats: ["EANUPC", "Code128", "Code39", "ITF", "QRCode"],
+        tryHarder: true,
+        maxNumberOfSymbols: 1,
+      });
+      return results.find((r) => r.isValid && r.text)?.text ?? null;
+    };
+  })();
+  wasmReady.catch(() => { wasmReady = null; });
+  return wasmReady;
+}
+
+export interface CameraScan {
+  stop: () => void;
+  /** true when this is a selfie/laptop camera, so the preview should be mirrored like a mirror */
+  mirrored: boolean;
+  engine: "native" | "zxing";
+  deviceId?: string;
+}
+
+export function cameraErrorMessage(e: unknown): string {
+  const name = (e as { name?: string })?.name;
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return "The camera is blocked. Click the camera icon in the address bar, choose Allow, then open the scanner again.";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "No camera was found on this device.";
+  if (name === "NotReadableError") return "Another app (Zoom, WhatsApp, Camera) is using the camera. Close it and try again.";
+  return (e as Error)?.message || String(e);
+}
+
+export async function listCameras(): Promise<MediaDeviceInfo[]> {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput"); } catch { return []; }
+}
+
+export async function startCameraScan(
+  video: HTMLVideoElement,
+  onCode: (c: string) => void,
+  opts: { deviceId?: string; onReady?: () => void } = {},
+): Promise<CameraScan> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: opts.deviceId
+      ? { deviceId: { exact: opts.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+  });
+  let stopped = false;
+  const stopStream = () => stream.getTracks().forEach((t) => t.stop());
+  try {
+    const track = stream.getVideoTracks()[0];
+    const settings = track?.getSettings() ?? {};
+    // Continuous autofocus helps phone cameras and some USB webcams (ignored where unsupported)
+    try { await track?.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }); } catch { /* not supported */ }
+    video.srcObject = stream;
+    video.setAttribute("playsinline", "true");
+    video.muted = true;
+    await video.play();
+
+    const detect = (await nativeDetector()) ?? (await wasmDetector());
+    const engine: CameraScan["engine"] = wasmReady ? "zxing" : "native";
+    opts.onReady?.();
+
+    // The same barcode is counted again only after it has left the camera for over 1.2 s,
+    // so holding an item still never adds it twice. Show the next one to add another.
+    let lastCode = "";
+    let lastSeen = 0;
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        const c = await detect(video);
+        const now = Date.now();
+        if (c) {
+          if (c !== lastCode || now - lastSeen > 1200) { lastCode = c; onCode(c); }
+          lastSeen = now;
+        }
+      } catch { /* frame not ready */ }
+      if (!stopped) setTimeout(tick, 120);
+    };
+    void tick();
+    return {
+      stop: () => { stopped = true; stopStream(); video.srcObject = null; },
+      mirrored: settings.facingMode ? settings.facingMode === "user" : true, // laptops report no facingMode: they are front cameras
+      engine,
+      deviceId: settings.deviceId,
+    };
+  } catch (e) {
+    stopped = true;
+    stopStream();
+    throw e;
+  }
 }

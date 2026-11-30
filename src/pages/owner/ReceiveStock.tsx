@@ -150,7 +150,7 @@ export default function ReceiveStock() {
               <ScanLine className="size-7 text-sea-500" />
             </div>
             {cameraScanSupported() && (
-              <Button variant="outline" className="mt-3 w-full" onClick={() => setCamOpen(true)}><Camera className="size-4" /> Scan with phone camera</Button>
+              <Button variant="outline" className="mt-3 w-full" onClick={() => setCamOpen(true)}><Camera className="size-4" /> Scan with camera</Button>
             )}
             <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-navy-300" />

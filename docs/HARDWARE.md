@@ -74,7 +74,22 @@ Every USB, 2.4G-dongle and Bluetooth scanner works out of the box. They "type" t
 - *Keyboard language*: **US English**. Wrong language settings swap digits and symbols.
 - For Bluetooth scanners on Android, if the on-screen keyboard disappears, that's normal.
 
-**No scanner?** Tap the camera icon on the Sell screen to scan with the phone or tablet camera. This works in Chrome on Android.
+**No scanner? Use a camera.** Tap the **camera icon** on the Sell screen, or **Scan with camera** on Receive stock. It works with:
+- **Laptop webcams** and **USB webcams** (Windows, Mac, Chromebook: Chrome, Edge or Firefox)
+- **Android phones and tablets** (uses the phone's own fast barcode reader)
+- **iPhones and iPads** (Safari or Chrome)
+
+The first time, the browser asks to use the camera: click **Allow**. If you blocked it by mistake, click the camera icon in the address bar, choose Allow, and reload.
+
+Webcam tips:
+- Bright room. Hold the barcode **still**, inside the gold box, about a hand's length (15–25 cm) away.
+- Laptop webcams can't focus very close: if it won't read, move the item **further away**, not closer.
+- Tilt it slightly if a light reflects on shiny packets. Small barcodes on tiny sachets are hard for webcams; use a scanner or tap the product instead.
+- The camera stays open, so you can show item after item. Holding the same item still won't add it twice; take it away and show it again to add another.
+- If the laptop has two cameras (built-in + USB), use the **Switch camera** button; TaadiPOS remembers your choice.
+- It works offline too: the barcode reader is saved on the device after the first use.
+
+For a busy till a real scanner (GH₵150–300) is still faster, but the webcam is perfect for starting out or as a backup.
 
 **Products without barcodes** (loose rice, kenkey, sachets): just tap them on the screen, or print your own barcode labels. Any 12–13 digit number works; tap "Generate one" when adding the product.
 

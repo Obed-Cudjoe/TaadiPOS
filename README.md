@@ -69,7 +69,7 @@ The owner taps **Open till** to sell and **Owner** to go back. The owner can als
 - **New shop:** creates the shop, its login and the owner PIN in one step.
 - **Leads:** requests from the website's demo form.
 
-**Hardware:** 58mm and 80mm ESC/POS thermal printers (Bluetooth, USB, Serial/COM, or the RawBT app) and any USB, 2.4G or Bluetooth barcode scanner. The phone camera works as a backup scanner. See **[docs/HARDWARE.md](docs/HARDWARE.md)**.
+**Hardware:** 58mm and 80mm ESC/POS thermal printers (Bluetooth, USB, Serial/COM, or the RawBT app) and any USB, 2.4G or Bluetooth barcode scanner. The camera works as a scanner too: laptop webcams, USB webcams, Android and iPhone (built-in reader, works offline). See **[docs/HARDWARE.md](docs/HARDWARE.md)**.
 
 ---
 

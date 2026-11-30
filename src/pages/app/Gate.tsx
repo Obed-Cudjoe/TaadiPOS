@@ -8,6 +8,7 @@ import { CLOUD_CONFIGURED, OWNER_NAME, OWNER_PHONE } from "../../lib/config";
 import { Button, Field, Logo, useToast } from "../../components/ui";
 import { fmtDate, initials, cedi } from "../../lib/format";
 import { saveStaff } from "../../db/actions";
+import { pinWaitSeconds } from "../../lib/pin";
 import { syncNow } from "../../db/sync";
 
 function Frame({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
@@ -70,15 +71,24 @@ export function PinScreen() {
   const { shop, staffList, unlock, signOut, mode } = useSession();
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
+  const [wait, setWait] = useState(() => pinWaitSeconds());
   const navigate = useNavigate();
+
+  // Count down a lock-out after too many wrong PINs
+  useEffect(() => {
+    if (wait <= 0) return;
+    const i = setInterval(() => setWait(pinWaitSeconds()), 1000);
+    return () => clearInterval(i);
+  }, [wait]);
 
   useEffect(() => {
     if (pin.length < 4) return;
+    if (pinWaitSeconds() > 0) { setPin(""); setWait(pinWaitSeconds()); return; }
     void (async () => {
       const ok = await unlock(pin);
       // Each person goes to their own home: owners/managers → Owner panel, cashiers → till.
       if (ok) navigate("/app", { replace: true });
-      if (!ok) { setShake(true); setTimeout(() => { setShake(false); setPin(""); }, 450); }
+      if (!ok) { setShake(true); setWait(pinWaitSeconds()); setTimeout(() => { setShake(false); setPin(""); }, 450); }
     })();
   }, [pin, unlock, navigate]);
 
@@ -114,7 +124,9 @@ export function PinScreen() {
         <div className="flex flex-col items-center p-7">
           <div className="grid size-12 place-items-center rounded-2xl bg-sea-50 text-sea-600"><Lock className="size-6" /></div>
           <h2 className="mt-3 font-display text-xl font-extrabold">Enter your PIN</h2>
-          <p className="text-sm text-navy-400">4-digit staff PIN</p>
+          {wait > 0
+            ? <p className="mt-1 rounded-full bg-coral-50 px-3 py-1 text-sm font-semibold text-coral-600">Too many wrong PINs. Try again in {wait >= 60 ? `${Math.ceil(wait / 60)} min` : `${wait} s`}</p>
+            : <p className="text-sm text-navy-400">4-digit staff PIN</p>}
           <div className={clsx("my-6 flex gap-3", shake && "animate-[pop_0.1s_ease-in-out_3]")}>
             {[0, 1, 2, 3].map((i) => (
               <span key={i} className={clsx("size-4 rounded-full transition", shake ? "bg-coral-500" : i < pin.length ? "scale-110 bg-sea-500" : "bg-navy-100")} />

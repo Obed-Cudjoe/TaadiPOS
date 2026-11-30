@@ -1,11 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { clearLocalShopData, db, getMeta, setMeta, type Role, type Shop, type Staff } from "../db/db";
 import { seedDemo } from "../db/seed";
 import { startSyncLoop, syncNow } from "../db/sync";
 import { supabase } from "./supabase";
-import { hashPin } from "./pin";
-import { daysBetween, todayISO } from "./format";
+import { hashPin, isLegacyHash, pinFailed, pinOk, pinWaitSeconds, verifyPin } from "./pin";
+import { trustedNow } from "./clock";
+import { upgradeStaffPin } from "../db/actions";
+import { daysBetween, toISODate } from "./format";
 
 export type Mode = "none" | "demo" | "cloud";
 
@@ -39,7 +41,8 @@ const rank: Record<Role, number> = { cashier: 1, manager: 2, owner: 3 };
 
 export function computeRent(shop: Shop | undefined): RentState | null {
   if (!shop) return null;
-  const daysLeft = daysBetween(todayISO(), shop.paid_until);
+  // trustedNow(): the server's clock (learned at each sync) so moving the phone's date back can't dodge the lock
+  const daysLeft = daysBetween(toISODate(trustedNow()), shop.paid_until);
   const graceLeft = daysLeft + (shop.grace_days ?? 3);
   const suspended = shop.status === "suspended";
   return { daysLeft, graceLeft, inGrace: daysLeft < 0 && graceLeft >= 0, suspended, locked: suspended || graceLeft < 0 };
@@ -51,8 +54,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [staffId, setStaffId] = useState<string | null>(() => sessionStorage.getItem("taadi-staff"));
   const [email, setEmail] = useState<string | null>(null);
 
-  const shop = useLiveQuery(() => db.shop.toCollection().first(), []);
-  const staffList = useLiveQuery(() => db.staff.orderBy("name").filter((s) => s.active).toArray(), []) ?? [];
+  // Keep the last known shop/staff while signed in, so a background sync or a slow database read can
+  // NEVER flash the login/PIN screen and wipe what someone is typing.
+  const shopLive = useLiveQuery(() => db.shop.toCollection().first(), []);
+  const staffLive = useLiveQuery(() => db.staff.orderBy("name").filter((s) => s.active).toArray(), []);
+  const lastShop = useRef<Shop | undefined>(undefined);
+  const lastStaff = useRef<Staff[]>([]);
+  if (shopLive) lastShop.current = shopLive;
+  if (staffLive) lastStaff.current = staffLive;
+  const keep = mode !== "none";
+  const shop = shopLive ?? (keep ? lastShop.current : undefined);
+  const staffList = staffLive ?? (keep ? lastStaff.current : []);
   const staff = useMemo(() => staffList.find((s) => s.id === staffId) ?? null, [staffList, staffId]);
 
   useEffect(() => {
@@ -111,9 +123,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const unlock = useCallback(async (pin: string) => {
     const s = await db.shop.toCollection().first();
     if (!s) return false;
-    const h = await hashPin(s.id, pin);
-    const match = (await db.staff.toArray()).find((x) => x.active && x.pin_hash === h);
-    if (!match) return false;
+    if (pinWaitSeconds() > 0) return false;
+    let match: Staff | undefined;
+    for (const x of await db.staff.toArray()) if (x.active && (await verifyPin(s.id, pin, x.pin_hash))) { match = x; break; }
+    if (!match) { pinFailed(); return false; }
+    pinOk();
+    // upgrade an old fast hash to the slow salted one (in the background)
+    if (isLegacyHash(match.pin_hash)) void hashPin(s.id, pin).then((h) => upgradeStaffPin(match!, h)).catch(() => {});
     sessionStorage.setItem("taadi-staff", match.id);
     setStaffId(match.id);
     return true;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import clsx from "clsx";
-import { AlertTriangle, Banknote, Building2, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
+import { AlertTriangle, Banknote, Building2, ShieldAlert, TrendingUp, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
 import { CLOUD_CONFIGURED, PLANS, SUPABASE_ANON_KEY, SUPABASE_URL, type PlanKey } from "../../lib/config";
 import { db, type AdminRent, type AdminShop, type Lead } from "../../db/db";
 import { seedAdminDemo } from "../../db/seed";
@@ -11,6 +11,8 @@ import { uuid } from "../../lib/id";
 import { linesToHtml, twoCols, type RLine } from "../../hardware/receipt";
 import { UpdateBanner } from "../../components/AppShell";
 import { Badge, Button, Empty, Field, Logo, Modal, Segmented, Stat, ToastProvider, useToast } from "../../components/ui";
+import { SalesTab, ago, demoSalesApi, periodRange, type SalesApi, type ShopSalesRow } from "./AdminSales";
+import { SecondStepForm, TwoStepModal, needsSecondStep } from "./AdminSecurity";
 
 /** Separate auth storage so your admin login never mixes with a shop till on the same browser. */
 const adminSb: SupabaseClient | null = CLOUD_CONFIGURED
@@ -18,7 +20,7 @@ const adminSb: SupabaseClient | null = CLOUD_CONFIGURED
   : null;
 
 type Source = "cloud" | "demo";
-interface Api {
+interface Api extends SalesApi {
   shops(): Promise<AdminShop[]>;
   rent(): Promise<AdminRent[]>;
   leads(): Promise<Lead[]>;
@@ -33,6 +35,7 @@ interface NewShopInput { name: string; code: string; area: string; owner_name: s
 const addMonths = (iso: string, m: number) => { const d = new Date(iso + "T00:00:00"); d.setMonth(d.getMonth() + m); return toISODate(d); };
 
 const demoApi: Api = {
+  ...demoSalesApi(() => db.adminShops.toArray()),
   shops: () => db.adminShops.orderBy("name").toArray(),
   rent: () => db.adminRent.orderBy("created_at").reverse().toArray(),
   leads: () => db.leads.orderBy("created_at").reverse().toArray(),
@@ -67,8 +70,21 @@ const cloudApi = (sb: SupabaseClient): Api => {
       if (!res.ok) throw new Error(j.error || `Server error ${res.status}. Is the Cloudflare Function deployed?`);
     },
     async setLead(id, status) { ok(await sb.from("leads").update({ status }).eq("id", id)); },
+    async salesOverview(from, to) {
+      const { data, error } = await sb.rpc("admin_sales_overview", { p_from: from, p_to: to });
+      if (error) throw new Error(error.message);
+      return ((data ?? []) as ShopSalesRow[]).map((r) => ({ ...r, sales_count: Number(r.sales_count), revenue: Number(r.revenue), cash: Number(r.cash), momo: Number(r.momo), voided_count: Number(r.voided_count), voided_total: Number(r.voided_total), profit: Number(r.profit), items_sold: Number(r.items_sold) }));
+    },
+    async shopSales(shopId, from, to) {
+      const { data, error } = await sb.rpc("admin_shop_sales", { p_shop: shopId, p_from: from, p_to: to });
+      if (error) throw new Error(error.message);
+      return data;
+    },
   };
 };
+
+let _cloud: Api | null = null;
+const cloudApiMemo = () => (_cloud ??= cloudApi(adminSb!));
 
 export default function AdminPage() {
   return <ToastProvider><Admin /></ToastProvider>;
@@ -82,8 +98,10 @@ function Admin() {
       if (adminSb) {
         const { data } = await adminSb.auth.getSession();
         if (data.session) {
-          const { data: a } = await adminSb.from("platform_admins").select("user_id").eq("user_id", data.session.user.id).maybeSingle();
-          if (a) setSource("cloud");
+          if (!(await needsSecondStep(adminSb))) {
+            const { data: a } = await adminSb.from("platform_admins").select("user_id").eq("user_id", data.session.user.id).maybeSingle();
+            if (a) setSource("cloud");
+          }
         }
       }
       setChecking(false);
@@ -91,14 +109,23 @@ function Admin() {
   }, []);
   if (checking) return <div className="bg-ocean grid min-h-dvh place-items-center"><Logo light /></div>;
   if (!source) return <AdminLogin onCloud={() => setSource("cloud")} onDemo={async () => { await seedAdminDemo(); setSource("demo"); }} />;
-  return <Dashboard source={source} api={source === "cloud" ? cloudApi(adminSb!) : demoApi} onExit={async () => { if (source === "cloud") await adminSb!.auth.signOut(); setSource(null); }} />;
+  return <Dashboard source={source} api={source === "cloud" ? cloudApiMemo() : demoApi} onExit={async () => { if (source === "cloud") await adminSb!.auth.signOut(); setSource(null); }} />;
 }
+
+/** Slow down password guessing on this device (Supabase also limits sign-ins on the server). */
+const LK = "taadipos-admin-fails";
+const loginWait = () => { const f = JSON.parse(localStorage.getItem(LK) || '{"n":0,"t":0}') as { n: number; t: number }; if (f.n < 5) return 0; const until = f.t + Math.min(15 * 60, 30 * 2 ** (f.n - 5)) * 1000; return Math.max(0, Math.ceil((until - Date.now()) / 1000)); };
+const loginFailed = () => { const f = JSON.parse(localStorage.getItem(LK) || '{"n":0,"t":0}') as { n: number; t: number }; localStorage.setItem(LK, JSON.stringify({ n: f.n + 1, t: Date.now() })); };
+const loginOk = () => localStorage.removeItem(LK);
 
 function AdminLogin({ onCloud, onDemo }: { onCloud: () => void; onDemo: () => void }) {
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [step2, setStep2] = useState(false);
+  // On a fresh visit with a half-finished login (password OK, code not yet entered), resume at the code step
+  useEffect(() => { if (adminSb) void adminSb.auth.getSession().then(async ({ data }) => { if (data.session && (await needsSecondStep(adminSb))) setStep2(true); }); }, []);
   return (
     <div className="bg-ocean flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-md animate-slide-up">
@@ -107,13 +134,21 @@ function AdminLogin({ onCloud, onDemo }: { onCloud: () => void; onDemo: () => vo
           <span className="chip bg-navy-900 text-white"><ShieldCheck className="size-3.5" /> Owner admin</span>
           <h1 className="mt-3 font-display text-2xl font-extrabold">Rental control panel</h1>
           <p className="mt-1 text-sm text-navy-400">Manage shops, record cash rent, lock unpaid tills.</p>
-          {CLOUD_CONFIGURED ? (
+          {CLOUD_CONFIGURED && step2 ? (
+            <SecondStepForm sb={adminSb!} onDone={onCloud} onCancel={async () => { await adminSb!.auth.signOut(); setStep2(false); setPw(""); }} />
+          ) : CLOUD_CONFIGURED ? (
             <form className="mt-5 space-y-3" onSubmit={async (e) => {
-              e.preventDefault(); setBusy(true); setErr("");
-              const { data, error } = await adminSb!.auth.signInWithPassword({ email, password: pw });
-              if (error) { setErr(error.message); setBusy(false); return; }
+              e.preventDefault(); setErr("");
+              const wait = loginWait();
+              if (wait > 0) { setErr(`Too many wrong tries. Wait ${wait} seconds.`); return; }
+              setBusy(true);
+              const { data, error } = await adminSb!.auth.signInWithPassword({ email: email.trim(), password: pw });
+              if (error) { loginFailed(); setErr(/invalid/i.test(error.message) ? "Wrong email or password" : error.message); setBusy(false); return; }
+              loginOk();
               const { data: a } = await adminSb!.from("platform_admins").select("user_id").eq("user_id", data.user.id).maybeSingle();
               if (!a) { await adminSb!.auth.signOut(); setErr("This account is not a platform admin. See README step 4."); setBusy(false); return; }
+              setBusy(false);
+              if (await needsSecondStep(adminSb!)) { setStep2(true); return; }
               onCloud();
             }}>
               <Field label="Admin email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -146,7 +181,11 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
   const [shops, setShops] = useState<AdminShop[]>([]);
   const [rent, setRent] = useState<AdminRent[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [tab, setTab] = useState<"shops" | "payments" | "leads">("shops");
+  const [tab, setTab] = useState<"shops" | "sales" | "payments" | "leads">("shops");
+  const [mfaOpen, setMfaOpen] = useState(false);
+  const [mfaOn, setMfaOn] = useState<boolean | null>(null);
+  const [today, setToday] = useState<Map<string, ShopSalesRow>>(new Map());
+  const [monthSales, setMonthSales] = useState<Map<string, ShopSalesRow>>(new Map());
   const [q, setQ] = useState("");
   const [pay, setPay] = useState<AdminShop | null>(null);
   const [edit, setEdit] = useState<AdminShop | null>(null);
@@ -158,6 +197,17 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
     catch (e) { toast((e as Error).message, "error"); }
   }, [api, toast]);
   useEffect(() => { void load(); }, [load]);
+  const loadSales = useCallback(async () => {
+    const t = periodRange("today"), m = periodRange("month");
+    try {
+      const [a, b] = await Promise.all([api.salesOverview(t.from.toISOString(), t.to.toISOString()), api.salesOverview(m.from.toISOString(), m.to.toISOString())]);
+      setToday(new Map(a.map((r) => [r.shop_id, r]))); setMonthSales(new Map(b.map((r) => [r.shop_id, r])));
+    } catch { /* shown in the Sales tab */ }
+  }, [api]);
+  useEffect(() => { void loadSales(); const i = setInterval(loadSales, 120_000); return () => clearInterval(i); }, [loadSales]);
+  useEffect(() => { if (source === "cloud") void adminSb!.auth.mfa.listFactors().then(({ data }) => setMfaOn(!!data?.totp?.some((f) => f.status === "verified"))); }, [source, mfaOpen]);
+  const todayTotal = [...today.values()].reduce((a, r) => a + r.revenue, 0);
+  const todayCount = [...today.values()].reduce((a, r) => a + r.sales_count, 0);
 
   const month = new Date().toISOString().slice(0, 7);
   const kpi = useMemo(() => {
@@ -185,6 +235,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
           {source === "demo" && <span className="chip bg-gold-400/20 text-gold-200">Demo data</span>}
           <div className="ml-auto flex gap-2">
             <Button variant="gold" size="sm" onClick={() => setCreate(true)}><Plus className="size-4" /> New shop</Button>
+            {source === "cloud" && <button onClick={() => setMfaOpen(true)} className={clsx("rounded-lg p-2 hover:bg-white/10", mfaOn === false ? "text-gold-300 hover:text-gold-200" : "text-navy-200 hover:text-white")} title="2-step login">{mfaOn === false ? <ShieldAlert className="size-5" /> : <ShieldCheck className="size-5" />}</button>}
             {source === "cloud" && <button onClick={() => setPwOpen(true)} className="rounded-lg p-2 text-navy-200 hover:bg-white/10 hover:text-white" title="Change password"><KeyRound className="size-5" /></button>}
             <button onClick={onExit} className="rounded-lg p-2 text-navy-200 hover:bg-white/10 hover:text-white" title="Sign out"><LogOut className="size-5" /></button>
           </div>
@@ -196,7 +247,15 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
       </header>
 
       <main className="mx-auto -mt-2 max-w-7xl p-4 lg:p-8">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {mfaOn === false && (
+          <button onClick={() => setMfaOpen(true)} className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-gold-50 px-4 py-3 text-left text-sm text-gold-700 ring-1 ring-gold-200 hover:ring-gold-400">
+            <ShieldAlert className="size-5 shrink-0" />
+            <span><b>Protect your admin panel:</b> turn on 2-step login so a stolen password can't open it. Takes 1 minute.</span>
+            <span className="ml-auto font-bold">Turn on →</span>
+          </button>
+        )}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <button onClick={() => setTab("sales")} className="col-span-2 text-left lg:col-span-1"><Stat label="Shop sales today" value={cedi(todayTotal)} sub={`${todayCount} receipts · all shops`} icon={<TrendingUp className="size-5" />} /></button>
           <Stat label="Active shops" value={`${kpi.active} / ${shops.length}`} icon={<Store className="size-5" />} />
           <Stat label="Monthly rent roll" value={cedi(kpi.roll)} sub="If everyone pays" icon={<Wallet className="size-5" />} tone="navy" />
           <Stat label="Collected this month" value={cedi(kpi.collected)} icon={<Banknote className="size-5" />} tone="gold" />
@@ -204,7 +263,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Segmented value={tab} onChange={setTab} options={[{ value: "shops", label: <span className="flex items-center gap-1.5"><Building2 className="size-4" />Shops</span> }, { value: "payments", label: <span className="flex items-center gap-1.5"><Banknote className="size-4" />Rent payments</span> }, { value: "leads", label: <span className="flex items-center gap-1.5"><Users className="size-4" />Leads {leads.filter((l) => l.status === "new").length ? `(${leads.filter((l) => l.status === "new").length})` : ""}</span> }]} />
+          <Segmented value={tab} onChange={setTab} options={[{ value: "shops", label: <span className="flex items-center gap-1.5"><Building2 className="size-4" />Shops</span> }, { value: "sales", label: <span className="flex items-center gap-1.5"><TrendingUp className="size-4" />Sales</span> }, { value: "payments", label: <span className="flex items-center gap-1.5"><Banknote className="size-4" />Rent payments</span> }, { value: "leads", label: <span className="flex items-center gap-1.5"><Users className="size-4" />Leads {leads.filter((l) => l.status === "new").length ? `(${leads.filter((l) => l.status === "new").length})` : ""}</span> }]} />
           {tab === "shops" && (
             <div className="relative ml-auto w-full sm:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-navy-300" />
@@ -233,6 +292,16 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
                     <div className="rounded-xl bg-navy-50/70 p-3"><div className="text-[11px] font-semibold uppercase text-navy-400">Paid until</div>
                       <div className={clsx("font-bold", st.days < 0 ? "text-coral-600" : st.days <= 5 ? "text-gold-600" : "")}>{fmtDate(s.paid_until)}</div></div>
                   </div>
+                  {(() => {
+                    const td = today.get(s.id), mo = monthSales.get(s.id), last = ago(td?.last_sale_at ?? mo?.last_sale_at ?? null);
+                    return (
+                      <button onClick={() => setTab("sales")} className="mt-2 grid grid-cols-3 gap-2 rounded-xl bg-sea-50/70 p-2.5 text-left text-sm ring-1 ring-sea-100 hover:ring-sea-300" title="See this shop's sales">
+                        <div><div className="text-[10px] font-semibold uppercase text-sea-700">Today</div><div className="whitespace-nowrap text-[13px] font-bold tabular">{td ? cedi(td.revenue) : "…"}</div></div>
+                        <div><div className="text-[10px] font-semibold uppercase text-sea-700">This month</div><div className="whitespace-nowrap text-[13px] font-bold tabular">{mo ? cedi(mo.revenue) : "…"}</div></div>
+                        <div><div className="text-[10px] font-semibold uppercase text-sea-700">Last sale</div><div className={clsx("truncate text-xs font-semibold", last.days >= 3 ? "text-coral-600" : "text-navy-600")}>{td || mo ? last.text : "…"}</div></div>
+                      </button>
+                    );
+                  })()}
                   <p className="mt-2 text-xs text-navy-400">{st.days >= 0 ? `${st.days} day(s) left` : `${-st.days} day(s) overdue${st.state === "grace" ? ` · locks in ${s.grace_days + st.days} day(s)` : ""}`} · {fmtPhone(s.phone)}</p>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Button size="sm" onClick={() => setPay(s)}><Banknote className="size-4" /> Record cash</Button>
@@ -262,6 +331,8 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
           </div>
         )}
 
+        {tab === "sales" && <SalesTab api={api} shops={shops} />}
+
         {tab === "leads" && (
           <div className="card mt-4 divide-y divide-navy-50">
             {leads.map((l) => (
@@ -285,6 +356,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
       <PayModal shop={pay} onClose={() => setPay(null)} onSave={async (amount, months, by, note) => { await api.recordRent(pay!, amount, months, by, note); toast("Rent recorded. Till extended."); void load(); }} />
       <EditShop shop={edit} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }} />
       <CreateShop open={create} source={source} onClose={() => setCreate(false)} onSave={async (i) => { await api.createShop(i); toast("Shop created"); void load(); }} />
+      {source === "cloud" && <TwoStepModal sb={adminSb!} open={mfaOpen} onClose={() => setMfaOpen(false)} toast={toast} />}
       <ChangePassword open={pwOpen} onClose={() => setPwOpen(false)} onDone={() => { setPwOpen(false); toast("Password changed"); }} />
     </div>
   );

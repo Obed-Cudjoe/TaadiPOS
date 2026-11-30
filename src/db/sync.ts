@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { db, getMeta, setMeta, type OutboxItem, type Sale, type Shop } from "./db";
 import { supabase } from "../lib/supabase";
+import { learnServerTime } from "../lib/clock";
 
 /**
  * Sync engine: PUSH queued local changes (outbox) first, then PULL fresh data.
@@ -95,14 +96,29 @@ async function push() {
 async function pull(full = false) {
   if (!supabase) return;
   const since = full ? "1970-01-01T00:00:00Z" : await getMeta<string>("lastPull", "1970-01-01T00:00:00Z");
-  const started = new Date(Date.now() - 60_000).toISOString(); // 1-minute safety overlap
+  const t0 = Date.now();
+  const clock = await supabase.rpc("server_now");
+  const serverMs = !clock.error && clock.data ? new Date(clock.data as string).getTime() : NaN;
+  if (Number.isFinite(serverMs)) learnServerTime(serverMs, Date.now() - t0);
+  // Next pull asks for rows changed after this moment, measured on the SERVER clock (rows are
+  // stamped by the server), minus a 2-minute safety overlap. A wrong phone clock can't make us miss data.
+  const started = new Date((Number.isFinite(serverMs) ? serverMs : Date.now()) - 120_000).toISOString();
 
   const shopRes = await supabase.from("shops").select("*").limit(1).maybeSingle();
   if (shopRes.error) throw new Error(shopRes.error.message);
   if (shopRes.data) {
     const s = shopRes.data as Shop;
-    await db.shop.clear();
-    await db.shop.put({ ...s, monthly_fee: Number(s.monthly_fee), receipt_width: (Number(s.receipt_width) === 80 ? 80 : 58) });
+    const fresh: Shop = { ...s, monthly_fee: Number(s.monthly_fee), receipt_width: (Number(s.receipt_width) === 80 ? 80 : 58) };
+    // ONE atomic write, and only when something changed. (Clearing then re-adding made the app think
+    // for a split second that there was no shop, which closed any open form, e.g. "Add product".)
+    await db.transaction("rw", db.shop, async () => {
+      const cur = await db.shop.toArray();
+      const same = cur.length === 1 && JSON.stringify(cur[0]) === JSON.stringify(fresh);
+      if (same) return;
+      await db.shop.put(fresh);
+      const others = cur.filter((x) => x.id !== fresh.id).map((x) => x.id);
+      if (others.length) await db.shop.bulkDelete(others);
+    });
   }
 
   const tables = ["staff", "categories", "products"] as const;

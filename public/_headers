@@ -1,6 +1,12 @@
+# Security headers for every page and file of TaadiPOS (Cloudflare Static Assets reads this file).
+# CSP = only our own code may run; data may only go to our Supabase database.
 /*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: camera=(self), usb=(self), serial=(self), bluetooth=(self)
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(self), usb=(self), serial=(self), bluetooth=(self), microphone=(), geolocation=(), payment=(), interest-cohort=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' https://lecbspezjtqrfigsxabp.supabase.co wss://lecbspezjtqrfigsxabp.supabase.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

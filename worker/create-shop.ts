@@ -18,18 +18,15 @@ interface Body {
   email: string; password: string; owner_pin: string;
 }
 
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
-
-async function sha256Hex(s: string) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+import { hashPin } from "../src/lib/pinhash";
+import { json, rateLimited, sameOrigin } from "./security";
 
 export async function createShop(request: Request, env: Env): Promise<Response> {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: "Server not configured: set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Cloudflare." }, 500);
   const base = env.SUPABASE_URL.replace(/\/$/, "");
   const svc = { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, "content-type": "application/json" };
+  if (!sameOrigin(request)) return json({ error: "Requests from other websites are not allowed" }, 403);
+  if (rateLimited(request, 20, 10 * 60_000)) return json({ error: "Too many requests. Wait a few minutes." }, 429);
   const rest = (path: string, init: RequestInit = {}) => fetch(`${base}/rest/v1/${path}`, { ...init, headers: { ...svc, prefer: "return=representation", ...(init.headers ?? {}) } });
 
   // 1) Who is calling? Must be a platform admin.
@@ -38,15 +35,20 @@ export async function createShop(request: Request, env: Env): Promise<Response> 
   const who = await fetch(`${base}/auth/v1/user`, { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${token}` } });
   if (!who.ok) return json({ error: "Session expired, sign in again" }, 401);
   const user = (await who.json()) as { id: string };
-  const adm = await rest(`platform_admins?user_id=eq.${user.id}&select=user_id`);
-  if (!adm.ok || ((await adm.json()) as unknown[]).length === 0) return json({ error: "Only platform admins can create shops" }, 403);
+  if (!/^[0-9a-f-]{36}$/i.test(user.id ?? "")) return json({ error: "Session expired, sign in again" }, 401);
+  // Ask the database with the caller's OWN token, so the 2-step-login rule (is_platform_admin) applies here too.
+  const adm = await fetch(`${base}/rest/v1/rpc/is_platform_admin`, { method: "POST", headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });
+  if (!adm.ok || (await adm.json()) !== true) return json({ error: "Only platform admins can create shops (enter your 2-step code if it's on)" }, 403);
 
   // 2) Validate input
   let b: Body;
   try { b = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
   const code = String(b.code ?? "").trim().toUpperCase();
   if (!b.name?.trim() || !/^[A-Z0-9-]{2,12}$/.test(code)) return json({ error: "Shop name and a 2–12 character code (letters/numbers) are required" }, 400);
-  if (!/^\S+@\S+\.\S+$/.test(b.email ?? "") || (b.password ?? "").length < 8) return json({ error: "Valid email and 8+ character password required" }, 400);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email ?? "") || (b.email ?? "").length > 200) return json({ error: "Enter a valid email" }, 400);
+  if ((b.password ?? "").length < 10 || (b.password ?? "").length > 72) return json({ error: "Password must be 10 to 72 characters" }, 400);
+  if (String(b.name).length > 80 || String(b.area ?? "").length > 60 || String(b.owner_name ?? "").length > 80 || String(b.phone ?? "").length > 20) return json({ error: "Some details are too long" }, 400);
+  if (!(Number(b.monthly_fee) >= 0 && Number(b.monthly_fee) <= 100000) || !(Number(b.trial_days) >= 0 && Number(b.trial_days) <= 90)) return json({ error: "Check the fee and trial days" }, 400);
   if (!/^\d{4}$/.test(b.owner_pin ?? "")) return json({ error: "Owner PIN must be 4 digits" }, 400);
   if (!["starter", "standard", "supermarket"].includes(b.plan)) return json({ error: "Unknown plan" }, 400);
 
@@ -66,7 +68,7 @@ export async function createShop(request: Request, env: Env): Promise<Response> 
   // 5) Link login → shop, owner PIN, starter categories
   const steps = await Promise.all([
     rest("profiles", { method: "POST", body: JSON.stringify({ user_id: userId, shop_id: shop!.id, full_name: b.owner_name || b.name }) }),
-    rest("staff", { method: "POST", body: JSON.stringify({ shop_id: shop!.id, name: b.owner_name || "Owner", role: "owner", pin_hash: await sha256Hex(`${shop!.id}:${b.owner_pin}`) }) }),
+    rest("staff", { method: "POST", body: JSON.stringify({ shop_id: shop!.id, name: b.owner_name || "Owner", role: "owner", pin_hash: await hashPin(shop!.id, b.owner_pin) }) }),
     rest("categories", { method: "POST", body: JSON.stringify(
       [["Provisions", "#F5B700"], ["Drinks", "#3B82F6"], ["Toiletries", "#A855F7"], ["Food items", "#FF6B4A"], ["Others", "#14B8A6"]]
         .map(([name, color], i) => ({ shop_id: shop!.id, name, color, sort: i })),

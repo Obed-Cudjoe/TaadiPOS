@@ -1,7 +1,7 @@
 import { db, getDeviceId, getMeta, nextReceiptNo, type Category, type OutboxType, type PaymentMethod, type Product, type Sale, type SaleItem, type Shop, type Staff } from "./db";
 import { nowISO, uuid } from "../lib/id";
 import { r2 } from "../lib/format";
-import { hashPin } from "../lib/pin";
+import { hashPin, verifyPin } from "../lib/pin";
 import { requestSync } from "./sync";
 
 /**
@@ -154,9 +154,13 @@ export async function saveCategory(c: Partial<Category> & { name: string; shop_i
 export async function saveStaff(s: { id?: string; shop_id: string; name: string; role: Staff["role"]; pin?: string; active?: boolean }) {
   const existing = s.id ? await db.staff.get(s.id) : undefined;
   if (!existing && !s.pin) throw new Error("A 4-digit PIN is required");
+  if (s.pin && !/^\d{4}$/.test(s.pin)) throw new Error("The PIN must be exactly 4 digits");
+  if (s.pin && /^(\d)\1{3}$|^(1234|4321|0123|9876)$/.test(s.pin) && (await getMeta<string>("mode", "demo")) === "cloud")
+    throw new Error("That PIN is too easy to guess (like 1111 or 1234). Choose another.");
+  // PINs are salted, so check each active staff member for a clash
+  if (s.pin) for (const x of await db.staff.toArray())
+    if (x.active && x.id !== existing?.id && (await verifyPin(s.shop_id, s.pin, x.pin_hash))) throw new Error(`That PIN is already used by ${x.name}. Choose another.`);
   const pin_hash = s.pin ? await hashPin(s.shop_id, s.pin) : existing!.pin_hash;
-  const clash = (await db.staff.toArray()).find((x) => x.pin_hash === pin_hash && x.id !== existing?.id && x.active);
-  if (clash) throw new Error(`That PIN is already used by ${clash.name}. Choose another.`);
   const row: Staff = {
     id: existing?.id ?? uuid(), shop_id: s.shop_id, name: s.name.trim(), role: s.role, pin_hash,
     active: s.active ?? true, updated_at: nowISO(),
@@ -165,6 +169,14 @@ export async function saveStaff(s: { id?: string; shop_id: string; name: string;
   await enqueue("upsert_staff", row);
   requestSync();
   return row;
+}
+
+/** Swap an old-style PIN hash for the new slow salted one (same PIN, nothing changes for staff). */
+export async function upgradeStaffPin(staff: Staff, pin_hash: string) {
+  const row: Staff = { ...staff, pin_hash, updated_at: nowISO() };
+  await db.staff.put(row);
+  await enqueue("upsert_staff", row);
+  requestSync();
 }
 
 export async function updateShop(patch: Partial<Shop>) {

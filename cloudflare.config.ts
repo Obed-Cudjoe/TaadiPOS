@@ -16,8 +16,9 @@ export default defineConfig({
     assets: {
       // React Router handles /app, /app/owner, /admin … in the browser.
       notFoundHandling: "single-page-application",
-      // Only API calls run the Worker; every other file is served directly from the edge (fast + free).
-      runWorkerFirst: ["/api/*"],
+      // Pages + API go through the Worker first (http:// → https:// redirect, API).
+      // Built files in /assets are served straight from the edge (fast, no Worker cost).
+      runWorkerFirst: ["/*", "!/assets/*"],
     },
     env: {
       ASSETS: bindings.assets(),

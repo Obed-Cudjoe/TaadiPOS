@@ -1,31 +1,38 @@
 /**
  * TaadiPOS Cloudflare Worker.
  *
- * - Static files (the React app: website, till, owner panel, admin) are served straight from
- *   Cloudflare's edge as Worker Static Assets. Unknown paths fall back to index.html (SPA).
- * - Only /api/* requests run this code (see `runWorkerFirst` in cloudflare.config.ts).
+ * - Static files (the React app: website, till, owner panel, admin) are served from Cloudflare's
+ *   edge as Worker Static Assets, with security headers from public/_headers.
+ * - Pages and /api/* pass through this code first (see `runWorkerFirst` in cloudflare.config.ts)
+ *   so plain http:// is always redirected to https://.
  *
  * Deploy:  npx.cmd --yes node@22 node_modules/cf/bin/cf deploy --secrets-file secrets.local.env
  */
 import { createShop, type Env } from "./create-shop";
+import { json } from "./security";
 
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+const isLocal = (h: string) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(h);
 
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
 
+    // Always HTTPS (Cloudflare tells us the visitor's real protocol)
+    const proto = request.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
+    if (proto === "http" && !isLocal(url.host)) {
+      url.protocol = "https:";
+      return new Response(null, { status: 301, headers: { location: url.toString(), "cache-control": "max-age=3600" } });
+    }
+
     if (url.pathname === "/api/admin/create-shop") {
-      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
-      return createShop(request, env);
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, { allow: "POST" });
+      try { return await createShop(request, env); }
+      catch { return json({ error: "Server error. Try again." }, 500); }
     }
-    if (url.pathname === "/api/health") {
-      return json({ ok: true, app: "TaadiPOS", secrets: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) });
-    }
+    if (url.pathname === "/api/health") return json({ ok: true, app: "TaadiPOS" });
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
 
-    // Anything else: hand over to the static assets (React app).
+    // Anything else: the React app (static assets add their headers from public/_headers).
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;

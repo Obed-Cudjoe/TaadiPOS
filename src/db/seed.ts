@@ -1,7 +1,7 @@
-import { db, setMeta, type AdminRent, type AdminShop, type Category, type Lead, type Product, type Sale, type Staff } from "./db";
+import { db, setMeta, type AdminRent, type AdminShop, type AuditEntry, type Category, type Lead, type Product, type Sale, type Staff } from "./db";
 import { hashPin } from "../lib/pin";
 import { uuid } from "../lib/id";
-import { addDays, r2, toISODate } from "../lib/format";
+import { addDays, r2, startOfDay, toISODate } from "../lib/format";
 
 /**
  * Demo data: a typical busy provision shop at Market Circle, Takoradi.
@@ -77,7 +77,7 @@ export async function seedDemo() {
   const staff: Staff[] = [
     { id: uuid(), shop_id, name: "Auntie Esi", role: "owner", pin_hash: await hashPin(shop_id, "1234"), active: true, updated_at: iso },
     { id: uuid(), shop_id, name: "Kojo", role: "cashier", pin_hash: await hashPin(shop_id, "0000"), active: true, updated_at: iso },
-    { id: uuid(), shop_id, name: "Abena", role: "manager", pin_hash: await hashPin(shop_id, "2222"), active: true, updated_at: iso },
+    { id: uuid(), shop_id, name: "Abena", role: "manager", pin_hash: await hashPin(shop_id, "2222"), active: true, perms: { discount: true, discount_max: 10 }, updated_at: iso },
   ];
   const categories: Category[] = CATS.map(([name, color], i) => ({
     id: uuid(), shop_id, name, color, sort: i, deleted: false, updated_at: iso,
@@ -118,7 +118,23 @@ export async function seedDemo() {
     }
   }
 
-  await db.transaction("rw", [db.shop, db.staff, db.categories, db.products, db.sales, db.meta], async () => {
+  // A little "owner protection" history for today so the warning signs card has something to show.
+  const audit: AuditEntry[] = [];
+  const todays = sales.filter((x) => x.created_at >= startOfDay(now).toISOString() && x.staff_name === "Kojo");
+  const v = todays[0];
+  if (v) {
+    v.status = "voided"; v.void_reason = "Customer returned";
+    audit.push({ id: uuid(), shop_id, staff_id: staff[1]!.id, staff_name: "Kojo", action: "void_sale", amount: v.total, approved_by: "Auntie Esi", device_id: "DM",
+      summary: `Cancelled receipt ${v.receipt_no} (Kojo's sale, GH₵${v.total.toFixed(2)}): Customer returned`, details: { sale_id: v.id, receipt_no: v.receipt_no, seller: "Kojo", reason: "Customer returned" },
+      created_at: new Date(Math.min(now.getTime(), new Date(v.created_at).getTime() + 600_000)).toISOString() });
+  }
+  const milo = products.find((x) => x.name.startsWith("Milo")) ?? products[0]!;
+  audit.push({ id: uuid(), shop_id, staff_id: staff[2]!.id, staff_name: "Abena", action: "stock_down", amount: r2(2 * milo.cost), approved_by: "Auntie Esi", device_id: "DM",
+    summary: `${milo.name}: stock lowered by 2 (${milo.stock + 2} → ${milo.stock}) · Damaged tins`, details: { product_id: milo.id, name: milo.name, qty: 2, from: milo.stock + 2, to: milo.stock, note: "Damaged tins" },
+    created_at: new Date(now.getTime() - 3600_000).toISOString() });
+
+  await db.transaction("rw", [db.shop, db.staff, db.categories, db.products, db.sales, db.meta, db.audit], async () => {
+    await db.audit.bulkPut(audit);
     await db.shop.put({
       id: shop_id, name: "Auntie Esi Provisions", code: "MKC01", owner_name: "Esi Arthur", phone: "0244000111",
       address: "Shop 14, Market Circle", area: "Takoradi", receipt_header: "Market Circle, Takoradi",

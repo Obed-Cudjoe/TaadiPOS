@@ -6,7 +6,9 @@ import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import { Bluetooth, CalendarClock, ShieldCheck, Cable, CheckCircle2, CloudUpload, Cpu, Info, LogOut, MonitorSmartphone, Printer, RefreshCw, ScanBarcode, Smartphone, Store, Trash2, UserPlus, Usb } from "lucide-react";
 import { db, getDeviceId, type Role, type Staff } from "../../db/db";
-import { saveStaff, updateShop } from "../../db/actions";
+import { logDrawerOpen, saveStaff, updateShop } from "../../db/actions";
+import { DEFAULT_DISCOUNT_MAX, PERM_LIST, permSummary } from "../../lib/perms";
+import { useApproval } from "../../components/OwnerApproval";
 import { syncNow, useSyncState } from "../../db/sync";
 import { useSession } from "../../lib/session";
 import { cedi, fmtDate, fmtDateTime, initials } from "../../lib/format";
@@ -88,7 +90,8 @@ function ShopTab() {
 }
 
 export function PrinterTab() {
-  const { shop } = useSession();
+  const { shop, staff } = useSession();
+  const { gate, approval } = useApproval();
   const toast = useToast();
   const [s, setS] = useState<PrinterSettings>(defaultPrinterSettings);
   const [connected, setConnected] = useState(connectedName());
@@ -147,8 +150,15 @@ export function PrinterTab() {
         </div>
         <div className="mt-5 flex flex-wrap gap-2">
           <Button onClick={() => shop && printTestPage(shop).catch((e) => toast(e.message, "error"))}><Printer className="size-4" /> Print test page</Button>
-          {s.kind !== "system" && s.kind !== "rawbt" && <Button variant="outline" onClick={() => openCashDrawer().catch((e) => toast(e.message, "error"))}>Open drawer</Button>}
+          {s.kind !== "system" && s.kind !== "rawbt" && <Button variant="outline" onClick={async () => {
+            if (!shop || !staff) return;
+            const ok = await gate("drawer", "Open the cash drawer without a sale");
+            if (!ok) return;
+            try { await openCashDrawer(); await logDrawerOpen(shop.id, { id: staff.id, name: staff.name }, ok.by, "Settings → Open drawer"); }
+            catch (e) { toast((e as Error).message, "error"); }
+          }}>Open drawer</Button>}
         </div>
+        {approval}
       </div>
 
       <div className="card p-6">
@@ -179,20 +189,20 @@ export function StaffTab() {
         {all.map((s) => (
           <li key={s.id} className={clsx("flex items-center gap-3 py-3", !s.active && "opacity-50")}>
             <span className="grid size-10 place-items-center rounded-xl bg-navy-900 text-xs font-bold text-white">{initials(s.name)}</span>
-            <div className="flex-1"><div className="font-semibold">{s.name} {s.id === me?.id && <span className="text-xs text-navy-400">(you)</span>}</div><div className="text-xs capitalize text-navy-400">{s.role}{!s.active && " · disabled"}</div></div>
+            <div className="flex-1"><div className="font-semibold">{s.name} {s.id === me?.id && <span className="text-xs text-navy-400">(you)</span>}</div><div className="text-xs text-navy-400"><span className="capitalize">{s.role}</span>{!s.active && " · disabled"}{s.role === "manager" && <> · may: {permSummary(s.perms)}</>}</div></div>
             <Badge tone={s.role === "owner" ? "navy" : s.role === "manager" ? "gold" : "sea"}>{s.role}</Badge>
             <Button size="sm" variant="ghost" disabled={!can("owner")} onClick={() => { setEdit(s); setPin(""); }}>Edit</Button>
           </li>
         ))}
       </ul>
       <div className="mt-5 rounded-2xl bg-navy-50 p-4 text-xs text-navy-500">
-        <b>Cashier</b>: sell (cash or MoMo), view own sales. <b>Manager</b>: + products, stock, discounts, price changes, voids, reports. <b>Owner</b>: + staff, shop settings.
+        <b>Cashier</b>: sell (cash or MoMo), see own shift. <b>Manager</b>: + products, receive stock, sales, reports — but cancelling sales, cutting prices, discounts, lowering stock, changing prices, seeing profit and opening the drawer need <b>your PIN</b> unless you switch them on for that manager. <b>Owner</b>: everything + staff and shop settings. Every sensitive action goes in the activity log, which nobody can delete.
       </div>
-      <Modal open={!!edit} onClose={() => setEdit(null)} size="sm" title={edit?.id ? `Edit ${edit.name}` : "Add staff"}
+      <Modal open={!!edit} onClose={() => setEdit(null)} size={edit?.role === "manager" ? "md" : "sm"} title={edit?.id ? `Edit ${edit.name}` : "Add staff"}
         footer={<Button onClick={async () => {
           try {
             if (pin && pin.length !== 4) throw new Error("PIN must be 4 digits");
-            await saveStaff({ id: edit!.id, shop_id: shop!.id, name: edit!.name ?? "", role: (edit!.role ?? "cashier") as Role, pin: pin || undefined, active: edit!.active ?? true });
+            await saveStaff({ id: edit!.id, shop_id: shop!.id, name: edit!.name ?? "", role: (edit!.role ?? "cashier") as Role, pin: pin || undefined, active: edit!.active ?? true, perms: edit!.perms ?? {} }, me ? { id: me.id, name: me.name } : undefined);
             toast("Staff saved"); setEdit(null);
           } catch (e) { toast((e as Error).message, "error"); }
         }}>Save</Button>}>
@@ -206,6 +216,27 @@ export function StaffTab() {
             </label>
             <Field label={edit.id ? "New PIN (leave empty to keep)" : "4-digit PIN"} inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
             {edit.id && edit.id !== me?.id && <Toggle checked={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} label="Active" hint="Turn off when someone leaves the shop." />}
+            {edit.role === "manager" && (
+              <div className="rounded-2xl bg-navy-50/70 p-4 ring-1 ring-navy-100">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-navy-800"><ShieldCheck className="size-4 text-gold-600" /> What can this manager do alone?</p>
+                <p className="mt-0.5 text-xs text-navy-500">Anything left OFF needs your PIN on the spot ("Ask owner"). Everything is still written in the activity log.</p>
+                <div className="mt-2 divide-y divide-navy-100">
+                  {PERM_LIST.map((x) => (
+                    <div key={x.key}>
+                      <Toggle checked={!!edit.perms?.[x.key]} onChange={(v) => setEdit({ ...edit, perms: { ...edit.perms, [x.key]: v, ...(x.key === "discount" && v && edit.perms?.discount_max == null ? { discount_max: DEFAULT_DISCOUNT_MAX } : {}) } })} label={x.label} hint={x.hint} />
+                      {x.key === "discount" && edit.perms?.discount && (
+                        <label className="flex items-center justify-between pb-2 pl-1 text-sm">
+                          <span className="text-navy-600">Biggest discount alone</span>
+                          <select aria-label="Biggest discount" className="input w-28" value={edit.perms?.discount_max ?? DEFAULT_DISCOUNT_MAX} onChange={(e) => setEdit({ ...edit, perms: { ...edit.perms, discount_max: Number(e.target.value) } })}>
+                            {[5, 10, 15, 20, 30, 50].map((n) => <option key={n} value={n}>{n}%</option>)}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Modal>

@@ -50,3 +50,19 @@ Security check done on 30 Nov 2026. Every protection below was tested live: 34 a
   itself can change; enforced by trigger), and download products/sales as CSV.
 - Devices signed out remotely return to the login screen; local data and unsent sales are kept.
 - Public `/privacy` page + printable rental agreement (Admin → Manage → Print rental agreement).
+
+## Owner protection (migration 0006)
+
+- **Manager switches** (`staff.perms`, set by the owner, all OFF by default): cancel sales, change prices at the till,
+  discounts up to a max %, lower stock, change product price/cost, see cost & profit, open the drawer without a sale.
+  Cashiers have none of these.
+- **"Ask owner"**: a blocked action opens a PIN box. The owner (or a manager trusted with that switch) types their PIN.
+  The approver's name is stored with the action. Wrong PINs count towards the same device lock-out as the PIN screen.
+- **Activity log** (`audit_log`): append-only. Shops can INSERT and SELECT their own rows only. UPDATE/DELETE are not
+  granted, and a trigger also refuses them for direct database access. Rows go only when the whole shop is
+  deleted. The server stamps `synced_at` and pulls future `created_at` back to now.
+  Logged: voids, price cuts at the till, discounts, product price/cost changes (from → to), stock lowered,
+  drawer openings, cash counts (expected / counted / short-over), permission changes.
+- **Honest limits**: the permission checks and PIN approval run on the device. Someone with developer tools and
+  the shop login could skip them, but the log entry is still written for every action done through the app. Sales
+  that were never rung up can't be detected by any POS. The owner should still count stock and cash.

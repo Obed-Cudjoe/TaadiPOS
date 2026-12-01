@@ -37,7 +37,38 @@ export interface Staff {
   role: Role;
   pin_hash: string;
   active: boolean;
+  /** MANAGER switches set by the owner (empty = nothing extra allowed). Ignored for owner/cashier. */
+  perms?: Perms;
   updated_at: string;
+}
+
+/** What a manager may do WITHOUT asking the owner. Everything defaults to OFF. */
+export interface Perms {
+  void?: boolean;          // cancel (void) a sale
+  price?: boolean;         // change a price at the till
+  discount?: boolean;      // give discounts…
+  discount_max?: number;   // …up to this % of the bill
+  stock_down?: boolean;    // lower stock (stock count / write-off)
+  edit_products?: boolean; // change a product's price or cost
+  profit?: boolean;        // see cost prices and profit
+  drawer?: boolean;        // open the cash drawer without a sale
+}
+
+/** One line in the shop's tamper-proof activity log (server: append-only, nobody can edit or delete). */
+export type AuditAction =
+  | "void_sale" | "price_till" | "discount" | "product_price" | "stock_down" | "drawer_open" | "cash_count" | "perms_change";
+export interface AuditEntry {
+  id: string;
+  shop_id: string;
+  staff_id: string | null;
+  staff_name: string;
+  action: AuditAction;
+  summary: string;
+  amount: number | null;
+  details: Record<string, unknown>;
+  approved_by: string | null;
+  device_id: string | null;
+  created_at: string;
 }
 
 export interface Category {
@@ -134,7 +165,8 @@ export type OutboxType =
   | "upsert_customer"
   | "customer_payment"
   | "upsert_staff"
-  | "update_shop";
+  | "update_shop"
+  | "audit";
 
 export interface OutboxItem {
   seq?: number;
@@ -191,6 +223,7 @@ class TaadiDB extends Dexie {
   adminShops!: Table<AdminShop, string>;
   adminRent!: Table<AdminRent, string>;
   leads!: Table<Lead, string>;
+  audit!: Table<AuditEntry, string>;
 
   constructor() {
     super("taadipos");
@@ -209,6 +242,8 @@ class TaadiDB extends Dexie {
       adminRent: "id, shop_id, created_at",
       leads: "id, created_at",
     });
+    // v2: owner protection — local copy of the activity log
+    this.version(2).stores({ audit: "id, created_at, action" });
   }
 }
 
@@ -246,11 +281,11 @@ export async function nextReceiptNo(): Promise<string> {
 export async function clearLocalShopData() {
   await db.transaction(
     "rw",
-    [db.shop, db.staff, db.categories, db.products, db.customers, db.sales, db.customerPayments, db.stockMoves, db.outbox],
+    [db.shop, db.staff, db.categories, db.products, db.customers, db.sales, db.customerPayments, db.stockMoves, db.outbox, db.audit],
     async () => {
       await Promise.all([
         db.shop.clear(), db.staff.clear(), db.categories.clear(), db.products.clear(), db.customers.clear(),
-        db.sales.clear(), db.customerPayments.clear(), db.stockMoves.clear(), db.outbox.clear(),
+        db.sales.clear(), db.customerPayments.clear(), db.stockMoves.clear(), db.outbox.clear(), db.audit.clear(),
       ]);
     },
   );

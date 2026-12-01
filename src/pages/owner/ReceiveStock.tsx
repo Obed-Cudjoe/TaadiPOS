@@ -100,7 +100,7 @@ export default function ReceiveStock() {
     for (const r of rows) {
       const p = await db.products.get(r.id);
       if (!p) continue;
-      if (r.cost > 0 && r2(r.cost) !== r2(p.cost)) await saveProduct({ ...p, cost: r.cost });
+      if (r.cost > 0 && r2(r.cost) !== r2(p.cost)) await saveProduct({ ...p, cost: r.cost }, 0, staff.name, { id: staff.id, name: staff.name });
       await adjustStock(p.id, r.qty, "restock", staff.name, note || "Supplier delivery");
     }
     setLines([]);

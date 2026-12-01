@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { db, getMeta, setMeta, type OutboxItem, type Sale, type Shop } from "./db";
+import { db, getMeta, setMeta, type AuditEntry, type OutboxItem, type Sale, type Shop } from "./db";
 import { supabase } from "../lib/supabase";
 import { learnServerTime } from "../lib/clock";
 
@@ -70,6 +70,12 @@ async function pushOne(item: OutboxItem) {
     case "upsert_category": ok(await supabase.from("categories").upsert(p)); break;
     case "upsert_customer": ok(await supabase.from("customers").upsert(p)); break;
     case "upsert_staff": ok(await supabase.from("staff").upsert(p)); break;
+    case "audit": {
+      // Append-only on the server: plain INSERT. If an earlier try already got there (lost reply), that's fine.
+      const r = await supabase.from("audit_log").insert(p);
+      if (r.error && !(r.error.code === "23505" || /duplicate key/i.test(r.error.message))) throw new Error(r.error.message);
+      break;
+    }
     case "update_shop": {
       const { id, ...rest } = p;
       ok(await supabase.from("shops").update(rest).eq("id", id as string));
@@ -155,6 +161,16 @@ async function pull(full = false) {
       })),
     }));
     await db.sales.bulkPut(local);
+  }
+  // Activity log from every till (the owner's warning signs + activity page). Read-only for everyone.
+  const sinceAudit = full ? new Date(Date.now() - 45 * 86400_000).toISOString() : since;
+  const au = await supabase.from("audit_log").select("*").gt("synced_at", sinceAudit).order("synced_at").limit(2000);
+  if (au.error && !/audit_log/.test(au.error.message)) throw new Error(au.error.message);
+  if (au.data?.length) {
+    await db.audit.bulkPut(au.data.map((r: Record<string, unknown>) => {
+      const { synced_at: _x, ...rest } = r; void _x;
+      return { ...rest, amount: r.amount == null ? null : Number(r.amount), details: (r.details as Record<string, unknown>) ?? {} } as unknown as AuditEntry;
+    }));
   }
   await setMeta("lastPull", started);
 }

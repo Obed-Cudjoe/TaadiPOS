@@ -5,6 +5,8 @@ import { Ban, CloudUpload, Printer, Receipt as ReceiptIcon, Search } from "lucid
 import { db, type Sale } from "../../db/db";
 import { voidSale } from "../../db/actions";
 import { useSession } from "../../lib/session";
+import { allowed } from "../../lib/perms";
+import { useApproval } from "../../components/OwnerApproval";
 import { addDays, cedi, fmtDate, fmtTime, startOfDay, toISODate } from "../../lib/format";
 import { printLines } from "../../hardware/printer";
 import { buildSaleReceipt } from "../../hardware/receipt";
@@ -85,15 +87,17 @@ export default function Sales() {
 }
 
 export function SaleModal({ sale, onClose }: { sale: Sale | null; onClose: () => void }) {
-  const { shop, staff, can } = useSession();
+  const { shop, staff } = useSession();
   const toast = useToast();
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState("");
+  const { gate, approval } = useApproval();
   if (!sale) return null;
+  const mayVoid = allowed(staff, "void");
   return (
     <Modal open onClose={() => { setVoiding(false); onClose(); }} title={`Receipt ${sale.receipt_no}`} subtitle={`${fmtDate(sale.created_at)} ${fmtTime(sale.created_at)} · Cashier ${sale.staff_name}`}
       footer={<>
-        {can("manager") && sale.status === "completed" && !voiding && <Button variant="ghost" className="mr-auto !text-coral-600" onClick={() => setVoiding(true)}><Ban className="size-4" /> Void sale</Button>}
+        {!!staff && sale.status === "completed" && !voiding && <Button variant="ghost" className="mr-auto !text-coral-600" onClick={() => setVoiding(true)}><Ban className="size-4" /> Void sale{mayVoid ? "" : " (owner approves)"}</Button>}
         <Button variant="outline" onClick={() => shop && printLines(buildSaleReceipt(sale, shop, { reprint: true }), shop, { drawer: false }).catch((e) => toast(e.message, "error"))}><Printer className="size-4" /> Reprint</Button>
       </>}>
       {sale.status === "voided" && <p className="mb-4 rounded-xl bg-coral-50 p-3 text-sm text-coral-700"><b>Voided.</b> {sale.void_reason}</p>}
@@ -118,10 +122,17 @@ export function SaleModal({ sale, onClose }: { sale: Sale | null; onClose: () =>
           <Segmented className="mt-3" value={reason} onChange={setReason} options={["Wrong item", "Customer returned", "Mistake"].map((r) => ({ value: r, label: r }))} />
           <div className="mt-3 flex gap-2">
             <Button variant="ghost" onClick={() => setVoiding(false)}>Cancel</Button>
-            <Button variant="danger" disabled={!reason} onClick={async () => { await voidSale(sale, reason, staff?.name ?? ""); toast("Sale voided"); setVoiding(false); onClose(); }}>Confirm void</Button>
+            <Button variant="danger" disabled={!reason} onClick={async () => {
+              if (!staff) return;
+              const ok = await gate("void", `Cancel receipt ${sale.receipt_no} (${cedi(sale.total)}, sold by ${sale.staff_name}) · ${reason}`);
+              if (!ok) return;
+              await voidSale(sale, reason, { id: staff.id, name: staff.name }, ok.by);
+              toast(ok.by ? `Sale voided · approved by ${ok.by}` : "Sale voided"); setVoiding(false); onClose();
+            }}>Confirm void</Button>
           </div>
         </div>
       )}
+      {approval}
     </Modal>
   );
 }

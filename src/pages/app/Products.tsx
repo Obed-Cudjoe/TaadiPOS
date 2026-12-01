@@ -6,12 +6,16 @@ import { AlertTriangle, Boxes, PackagePlus, Pencil, Plus, ScanLine, Search, Tags
 import { db, type Product } from "../../db/db";
 import { adjustStock, saveCategory, saveProduct } from "../../db/actions";
 import { useSession } from "../../lib/session";
+import { allowed } from "../../lib/perms";
+import { useApproval } from "../../components/OwnerApproval";
 import { cedi, fmtDateTime } from "../../lib/format";
 import { Badge, Button, Empty, Field, Modal, PageHeader, Stat, useToast } from "../../components/ui";
 
 const COLORS = ["#0EA5E9", "#F59E0B", "#84CC16", "#A855F7", "#14B8A6", "#F43F5E", "#EC4899", "#6366F1", "#F97316", "#64748B"];
 
 export default function Products() {
+  const { staff } = useSession();
+  const seeProfit = allowed(staff, "profit");
   const products = useLiveQuery(() => db.products.orderBy("name").toArray(), []) ?? [];
   const categories = useLiveQuery(() => db.categories.orderBy("sort").filter((c) => !c.deleted).toArray(), []) ?? [];
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
@@ -31,8 +35,8 @@ export default function Products() {
   const out = products.filter((p) => p.stock <= 0).length;
 
   const exportCsv = () => {
-    const head = "Name,Barcode,Category,Price,Cost,Stock,Unit\n";
-    const body = products.map((p) => [p.name, p.barcode ?? "", catMap.get(p.category_id ?? "")?.name ?? "", p.price, p.cost, p.stock, p.unit].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const head = seeProfit ? "Name,Barcode,Category,Price,Cost,Stock,Unit\n" : "Name,Barcode,Category,Price,Stock,Unit\n";
+    const body = products.map((p) => (seeProfit ? [p.name, p.barcode ?? "", catMap.get(p.category_id ?? "")?.name ?? "", p.price, p.cost, p.stock, p.unit] : [p.name, p.barcode ?? "", catMap.get(p.category_id ?? "")?.name ?? "", p.price, p.stock, p.unit]).map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([head + body], { type: "text/csv" }));
     a.download = `taadipos-stock-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -50,8 +54,10 @@ export default function Products() {
         </>} />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Stock value (cost)" value={cedi(stockValue)} icon={<Wallet className="size-5" />} />
-        <Stat label="Stock value (selling)" value={cedi(retailValue)} sub={`Potential profit ${cedi(retailValue - stockValue)}`} icon={<Boxes className="size-5" />} tone="navy" />
+        {seeProfit
+          ? <Stat label="Stock value (cost)" value={cedi(stockValue)} icon={<Wallet className="size-5" />} />
+          : <Stat label="Products" value={products.length} sub={`${products.filter((p) => p.active).length} on the Sell screen`} icon={<Wallet className="size-5" />} />}
+        <Stat label="Stock value (selling)" value={cedi(retailValue)} sub={seeProfit ? `Potential profit ${cedi(retailValue - stockValue)}` : "At selling prices"} icon={<Boxes className="size-5" />} tone="navy" />
         <button onClick={() => setFilter("low")} className="text-left"><Stat label="Running low" value={low} sub="Tap to see" icon={<AlertTriangle className="size-5" />} tone="gold" /></button>
         <button onClick={() => setFilter("out")} className="text-left"><Stat label="Out of stock" value={out} sub="Tap to see" icon={<AlertTriangle className="size-5" />} tone="coral" /></button>
       </div>
@@ -73,7 +79,7 @@ export default function Products() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
               <thead className="bg-navy-50/60 text-left text-xs font-bold uppercase tracking-wider text-navy-400">
-                <tr><th className="px-4 py-3">Product</th><th className="px-4 py-3">Category</th><th className="px-4 py-3 text-right">Price</th><th className="px-4 py-3 text-right">Cost</th><th className="px-4 py-3 text-right">Margin</th><th className="px-4 py-3 text-right">Stock</th><th className="px-4 py-3" /></tr>
+                <tr><th className="px-4 py-3">Product</th><th className="px-4 py-3">Category</th><th className="px-4 py-3 text-right">Price</th>{seeProfit && <><th className="px-4 py-3 text-right">Cost</th><th className="px-4 py-3 text-right">Margin</th></>}<th className="px-4 py-3 text-right">Stock</th><th className="px-4 py-3" /></tr>
               </thead>
               <tbody className="divide-y divide-navy-50">
                 {rows.map((p) => {
@@ -87,8 +93,10 @@ export default function Products() {
                       </td>
                       <td className="px-4 py-3">{c && <span className="chip" style={{ background: `${c.color}1A`, color: c.color }}>{c.name}</span>}</td>
                       <td className="px-4 py-3 text-right font-semibold tabular">{cedi(p.price)}</td>
-                      <td className="px-4 py-3 text-right tabular text-navy-500">{cedi(p.cost)}</td>
-                      <td className="px-4 py-3 text-right tabular"><span className={margin < 10 ? "text-coral-600" : "text-emerald-600"}>{margin.toFixed(0)}%</span></td>
+                      {seeProfit && <>
+                        <td className="px-4 py-3 text-right tabular text-navy-500">{cedi(p.cost)}</td>
+                        <td className="px-4 py-3 text-right tabular"><span className={margin < 10 ? "text-coral-600" : "text-emerald-600"}>{margin.toFixed(0)}%</span></td>
+                      </>}
                       <td className="px-4 py-3 text-right">
                         <Badge tone={p.stock <= 0 ? "coral" : p.stock <= p.low_stock ? "gold" : "slate"}>{p.stock} {p.unit}</Badge>
                       </td>
@@ -124,6 +132,8 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
 }) {
   const { shop, staff } = useSession();
   const toast = useToast();
+  const { gate, approval } = useApproval();
+  const seeCost = allowed(staff, "profit");
   const isNew = product === "new";
   const p = product && product !== "new" ? product : null;
   const [form, setForm] = useState<Record<string, string | boolean>>({});
@@ -141,10 +151,20 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
   const save = async () => {
     if (!String(form.name).trim()) return setErr("Enter a product name");
     if (!(Number(form.price) > 0)) return setErr("Enter a selling price");
+    let approvedBy: string | null = null;
+    if (p && staff) {
+      const price = Math.round(Number(form.price) * 100) / 100, cost = Math.round(Number(form.cost || 0) * 100) / 100;
+      const changes = [p.price !== price && `price ${cedi(p.price)} → ${cedi(price)}`, p.cost !== cost && (seeCost ? `cost ${cedi(p.cost)} → ${cedi(cost)}` : "cost price")].filter(Boolean);
+      if (changes.length) {
+        const ok = await gate("edit_products", `${p.name}: change ${changes.join(", ")}`);
+        if (!ok) return;
+        approvedBy = ok.by;
+      }
+    }
     setBusy(true);
     try {
       const saved = await saveProduct({ id: p?.id, shop_id: shop!.id, name: String(form.name), barcode: String(form.barcode), category_id: String(form.category_id) || null,
-        price: Number(form.price), cost: Number(form.cost || 0), low_stock: Number(form.low_stock || 0), unit: String(form.unit), active: Boolean(form.active) }, Number(form.opening || 0), staff?.name);
+        price: Number(form.price), cost: Number(form.cost || 0), low_stock: Number(form.low_stock || 0), unit: String(form.unit), active: Boolean(form.active) }, Number(form.opening || 0), staff?.name, staff ? { id: staff.id, name: staff.name } : undefined, approvedBy);
       toast(isNew ? "Product added" : "Product saved");
       onSaved?.(saved);
       onClose();
@@ -171,7 +191,9 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
           </select>
         </label>
         <Field label="Selling price (GH₵)" inputMode="decimal" value={String(form.price ?? "")} onChange={f("price")} placeholder="0.00" />
-        <Field label="Cost price (GH₵)" inputMode="decimal" value={String(form.cost ?? "")} onChange={f("cost")} placeholder="0.00" hint="What you paid the supplier" />
+        {isNew || seeCost
+          ? <Field label="Cost price (GH₵)" inputMode="decimal" value={String(form.cost ?? "")} onChange={f("cost")} placeholder="0.00" hint="What you paid the supplier" />
+          : <div><span className="label">Cost price</span><p className="input flex items-center text-sm text-navy-400">Hidden · owner only</p></div>}
         {isNew && !hideOpening && <Field label="Opening stock" inputMode="decimal" value={String(form.opening ?? "")} onChange={f("opening")} placeholder="0" />}
         <Field label="Low-stock alert at" inputMode="decimal" value={String(form.low_stock ?? "")} onChange={f("low_stock")} />
         <label className="block"><span className="label">Unit</span>
@@ -186,7 +208,9 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
           </label>
         )}
       </div>
+      {!isNew && !allowed(staff, "edit_products") && <p className="mt-4 rounded-xl bg-gold-50 p-3 text-xs text-gold-700">Changing the price or cost needs the owner's PIN. Every change is written in the activity log.</p>}
       {err && <p className="mt-4 rounded-xl bg-coral-50 p-3 text-sm font-medium text-coral-700">{err}</p>}
+      {approval}
     </Modal>
   );
 }
@@ -194,6 +218,7 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
 function RestockModal({ product, onClose }: { product: Product | null; onClose: () => void }) {
   const { staff } = useSession();
   const toast = useToast();
+  const { gate, approval } = useApproval();
   const [qty, setQty] = useState("");
   const [mode, setMode] = useState<"restock" | "adjust">("restock");
   const [note, setNote] = useState("");
@@ -204,7 +229,13 @@ function RestockModal({ product, onClose }: { product: Product | null; onClose: 
   return (
     <Modal open onClose={() => { setQty(""); setNote(""); onClose(); }} title={product.name} subtitle={`In stock now: ${product.stock} ${product.unit}`}
       footer={<Button disabled={!qty || delta === 0} onClick={async () => {
-        await adjustStock(product.id, delta, mode, staff?.name ?? "", note || (mode === "restock" ? "Supplier delivery" : "Stock count"));
+        let by: string | null = null;
+        if (delta < 0) {
+          const ok = await gate("stock_down", `Lower ${product.name} stock by ${-delta} (${product.stock} → ${product.stock + delta})`);
+          if (!ok) return;
+          by = ok.by;
+        }
+        await adjustStock(product.id, delta, mode, staff?.name ?? "", note || (mode === "restock" ? "Supplier delivery" : "Stock count"), staff ? { id: staff.id, name: staff.name } : undefined, by);
         toast(`Stock updated: ${product.stock + delta} ${product.unit}`); setQty(""); setNote(""); onClose();
       }}>{mode === "restock" ? `Add ${n || 0} ${product.unit}` : `Set stock to ${n || 0}`}</Button>}>
       <div className="mb-4 inline-flex rounded-xl bg-navy-50 p-1">
@@ -215,7 +246,8 @@ function RestockModal({ product, onClose }: { product: Product | null; onClose: 
         ))}
       </div>
       <Field autoFocus label={mode === "restock" ? "Quantity received" : "Actual quantity counted on shelf"} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.-]/g, ""))} />
-      <Field className="mt-3" label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. From Melcom wholesale, invoice 233" />
+      <Field className="mt-3" label={delta < 0 ? "Why is stock lower? (e.g. damaged, expired)" : "Note (optional)"} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. From Melcom wholesale, invoice 233" />
+      {delta < 0 && !allowed(staff, "stock_down") && <p className="mt-3 rounded-xl bg-gold-50 p-3 text-xs text-gold-700">Lowering stock by {-delta} needs the owner's PIN. It's written in the activity log.</p>}
       {history.length > 0 && (
         <div className="mt-5">
           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-navy-400">Recent movements</p>
@@ -229,6 +261,7 @@ function RestockModal({ product, onClose }: { product: Product | null; onClose: 
           </ul>
         </div>
       )}
+      {approval}
     </Modal>
   );
 }

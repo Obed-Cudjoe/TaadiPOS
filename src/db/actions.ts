@@ -1,8 +1,9 @@
-import { db, getDeviceId, getMeta, nextReceiptNo, type Category, type OutboxType, type PaymentMethod, type Product, type Sale, type SaleItem, type Shop, type Staff } from "./db";
+import { db, getDeviceId, getMeta, nextReceiptNo, type AuditAction, type AuditEntry, type Category, type Perms, type OutboxType, type PaymentMethod, type Product, type Sale, type SaleItem, type Shop, type Staff } from "./db";
 import { nowISO, uuid } from "../lib/id";
 import { r2 } from "../lib/format";
 import { hashPin, verifyPin } from "../lib/pin";
 import { requestSync } from "./sync";
+import { permSummary } from "../lib/perms";
 
 /**
  * Every change is saved locally first (instant, works offline), then queued in the
@@ -15,10 +16,31 @@ async function enqueue(type: OutboxType, payload: unknown) {
   await db.outbox.add({ type, payload, created_at: nowISO(), attempts: 0 });
 }
 
+/** Who did it (+ who approved it with their PIN, when the person wasn't allowed alone). */
+export interface Actor { id: string | null; name: string }
+
+/**
+ * Write one line to the activity log. Locally first; then uploaded to the server's APPEND-ONLY log,
+ * where nobody — not even the owner — can edit or delete it. Call inside a transaction that includes
+ * db.audit, db.outbox and db.meta (or on its own).
+ */
+export async function logAudit(e: { shop_id: string; actor: Actor; action: AuditAction; summary: string; amount?: number | null; details?: Record<string, unknown>; approved_by?: string | null }) {
+  const row: AuditEntry = {
+    id: uuid(), shop_id: e.shop_id, staff_id: e.actor.id, staff_name: e.actor.name.slice(0, 80), action: e.action,
+    summary: e.summary.slice(0, 500), amount: e.amount == null ? null : r2(e.amount), details: e.details ?? {},
+    approved_by: e.approved_by ? e.approved_by.slice(0, 80) : null, device_id: await getDeviceId(), created_at: nowISO(),
+  };
+  await db.audit.add(row);
+  await enqueue("audit", row);
+  return row;
+}
+
 export interface CartLine {
   product: Product;
   qty: number;
-  price: number; // unit price (editable for haggling, owner/manager only)
+  price: number; // unit price (editable for haggling — owner, trusted manager, or with owner approval)
+  /** Name of the person who approved a price change with their PIN (when the seller wasn't allowed). */
+  price_ok_by?: string | null;
 }
 
 export interface CheckoutInput {
@@ -28,6 +50,8 @@ export interface CheckoutInput {
   discount: number;
   method: PaymentMethod;
   paid: number;
+  /** Who approved the discount with their PIN (null = the seller was allowed alone). */
+  discount_ok_by?: string | null;
 }
 
 export async function completeSale(input: CheckoutInput): Promise<Sale> {
@@ -67,8 +91,27 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
     synced: 0,
   };
 
-  await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta], async () => {
+  const fmt = (n: number) => `GH₵${n.toFixed(2)}`;
+  const changed = lines.filter((l) => r2(l.price) !== r2(l.product.price));
+  await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta, db.audit], async () => {
     await db.sales.add(sale);
+    const actor = { id: staff.id, name: staff.name };
+    if (changed.length) {
+      const lost = r2(changed.reduce((a, l) => a + (l.product.price - l.price) * l.qty, 0));
+      const by = [...new Set(changed.map((l) => l.price_ok_by).filter(Boolean))].join(", ") || null;
+      await logAudit({
+        shop_id: shop.id, actor, action: "price_till", amount: lost, approved_by: by,
+        summary: `Receipt ${sale.receipt_no}: ` + changed.map((l) => `${l.qty}× ${l.product.name} ${fmt(l.product.price)} → ${fmt(l.price)}`).join(", "),
+        details: { sale_id: sale.id, receipt_no: sale.receipt_no, lines: changed.map((l) => ({ product_id: l.product.id, name: l.product.name, qty: l.qty, from: l.product.price, to: r2(l.price) })) },
+      });
+    }
+    if (discount > 0) {
+      await logAudit({
+        shop_id: shop.id, actor, action: "discount", amount: discount, approved_by: input.discount_ok_by ?? null,
+        summary: `Receipt ${sale.receipt_no}: discount ${fmt(discount)} (${subtotal ? Math.round((discount / subtotal) * 100) : 0}% of ${fmt(subtotal)})`,
+        details: { sale_id: sale.id, receipt_no: sale.receipt_no, subtotal, discount },
+      });
+    }
     for (const it of items) {
       if (!it.product_id) continue;
       const p = await db.products.get(it.product_id);
@@ -81,9 +124,15 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
   return sale;
 }
 
-export async function voidSale(sale: Sale, reason: string, staffName: string) {
+export async function voidSale(sale: Sale, reason: string, actor: Actor, approvedBy: string | null = null) {
   if (sale.status === "voided") return;
-  await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta], async () => {
+  const staffName = approvedBy ? `${actor.name} (approved by ${approvedBy})` : actor.name;
+  await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta, db.audit], async () => {
+    await logAudit({
+      shop_id: sale.shop_id, actor, action: "void_sale", amount: sale.total, approved_by: approvedBy,
+      summary: `Cancelled receipt ${sale.receipt_no} (${sale.staff_name}'s sale, GH₵${sale.total.toFixed(2)}): ${reason}`,
+      details: { sale_id: sale.id, receipt_no: sale.receipt_no, seller: sale.staff_name, reason, items: sale.items.map((i) => `${i.qty}× ${i.name}`) },
+    });
     await db.sales.update(sale.id, { status: "voided", void_reason: reason });
     for (const it of sale.items) {
       if (!it.product_id) continue;
@@ -97,7 +146,7 @@ export async function voidSale(sale: Sale, reason: string, staffName: string) {
 }
 
 /** Create or edit a product. Stock is NOT changed here (use adjustStock) except opening stock for new items. */
-export async function saveProduct(p: Partial<Product> & { name: string; shop_id: string }, openingStock = 0, staffName = "") {
+export async function saveProduct(p: Partial<Product> & { name: string; shop_id: string }, openingStock = 0, staffName = "", actor?: Actor, approvedBy: string | null = null) {
   const existing = p.id ? await db.products.get(p.id) : undefined;
   const row: Product = {
     id: existing?.id ?? uuid(),
@@ -117,8 +166,18 @@ export async function saveProduct(p: Partial<Product> & { name: string; shop_id:
     const dup = await db.products.where("barcode").equals(row.barcode).first();
     if (dup && dup.id !== row.id) throw new Error(`Barcode already used by "${dup.name}"`);
   }
-  await db.transaction("rw", [db.products, db.outbox, db.meta], async () => {
+  await db.transaction("rw", [db.products, db.outbox, db.meta, db.audit], async () => {
     await db.products.put(row);
+    if (existing && (existing.price !== row.price || existing.cost !== row.cost)) {
+      const parts: string[] = [];
+      if (existing.price !== row.price) parts.push(`price GH₵${existing.price.toFixed(2)} → GH₵${row.price.toFixed(2)}`);
+      if (existing.cost !== row.cost) parts.push(`cost GH₵${existing.cost.toFixed(2)} → GH₵${row.cost.toFixed(2)}`);
+      await logAudit({
+        shop_id: row.shop_id, actor: actor ?? { id: null, name: staffName || "?" }, action: "product_price", approved_by: approvedBy,
+        amount: row.price - existing.price, summary: `${row.name}: ${parts.join(", ")}`,
+        details: { product_id: row.id, name: row.name, price_from: existing.price, price_to: row.price, cost_from: existing.cost, cost_to: row.cost },
+      });
+    }
     const { stock: _s, ...payload } = row;
     void _s;
     await enqueue("upsert_product", payload);
@@ -128,11 +187,18 @@ export async function saveProduct(p: Partial<Product> & { name: string; shop_id:
   return row;
 }
 
-export async function adjustStock(productId: string, delta: number, reason: "restock" | "adjust" | "opening", staffName: string, note = "") {
+export async function adjustStock(productId: string, delta: number, reason: "restock" | "adjust" | "opening", staffName: string, note = "", actor?: Actor, approvedBy: string | null = null) {
   const p = await db.products.get(productId);
   if (!p) throw new Error("Product not found");
   const id = uuid();
-  await db.transaction("rw", [db.products, db.stockMoves, db.outbox, db.meta], async () => {
+  await db.transaction("rw", [db.products, db.stockMoves, db.outbox, db.meta, db.audit], async () => {
+    if (delta < 0) {
+      await logAudit({
+        shop_id: p.shop_id, actor: actor ?? { id: null, name: staffName }, action: "stock_down", approved_by: approvedBy,
+        amount: r2(-delta * p.cost), summary: `${p.name}: stock lowered by ${-delta} (${p.stock} → ${r2(p.stock + delta)})${note ? ` · ${note}` : ""}`,
+        details: { product_id: p.id, name: p.name, qty: -delta, from: p.stock, to: r2(p.stock + delta), note },
+      });
+    }
     await db.products.update(productId, { stock: r2(p.stock + delta) });
     await db.stockMoves.add({ id, shop_id: p.shop_id, product_id: productId, qty_change: delta, reason, staff_name: staffName, note, created_at: nowISO() });
     await enqueue("adjust_stock", { id, product_id: productId, delta, reason: reason === "opening" ? "opening" : reason, staff: staffName, note });
@@ -151,7 +217,7 @@ export async function saveCategory(c: Partial<Category> & { name: string; shop_i
   return row;
 }
 
-export async function saveStaff(s: { id?: string; shop_id: string; name: string; role: Staff["role"]; pin?: string; active?: boolean }) {
+export async function saveStaff(s: { id?: string; shop_id: string; name: string; role: Staff["role"]; pin?: string; active?: boolean; perms?: Perms }, by?: Actor) {
   const existing = s.id ? await db.staff.get(s.id) : undefined;
   if (!existing && !s.pin) throw new Error("A 4-digit PIN is required");
   if (s.pin && !/^\d{4}$/.test(s.pin)) throw new Error("The PIN must be exactly 4 digits");
@@ -163,10 +229,21 @@ export async function saveStaff(s: { id?: string; shop_id: string; name: string;
   const pin_hash = s.pin ? await hashPin(s.shop_id, s.pin) : existing!.pin_hash;
   const row: Staff = {
     id: existing?.id ?? uuid(), shop_id: s.shop_id, name: s.name.trim(), role: s.role, pin_hash,
-    active: s.active ?? true, updated_at: nowISO(),
+    active: s.active ?? true, perms: s.role === "manager" ? (s.perms ?? existing?.perms ?? {}) : {}, updated_at: nowISO(),
   };
-  await db.staff.put(row);
-  await enqueue("upsert_staff", row);
+  const before = JSON.stringify(existing?.role === "manager" ? existing.perms ?? {} : {});
+  const after = JSON.stringify(row.perms);
+  await db.transaction("rw", [db.staff, db.outbox, db.meta, db.audit], async () => {
+    await db.staff.put(row);
+    await enqueue("upsert_staff", row);
+    if (by && (before !== after || (existing && existing.role !== row.role))) {
+      await logAudit({
+        shop_id: row.shop_id, actor: by, action: "perms_change",
+        summary: `${row.name} (${row.role}) may now do: ${row.role === "owner" ? "everything" : row.role === "cashier" ? "selling only" : permSummary(row.perms)}`,
+        details: { staff_id: row.id, name: row.name, role: row.role, from_role: existing?.role ?? null, perms: row.perms },
+      });
+    }
+  });
   requestSync();
   return row;
 }
@@ -194,5 +271,28 @@ export async function updateShop(patch: Partial<Shop>) {
   };
   await db.shop.update(shop.id, allowed);
   await enqueue("update_shop", { id: shop.id, ...allowed });
+  requestSync();
+}
+
+/** End-of-day (or shift) cash count: expected vs counted → short / over. Logged, so it can't be changed later. */
+export async function recordCashCount(e: { shop_id: string; actor: Actor; scope: string; expected: number; float: number; counted: number; note?: string }) {
+  const expected = r2(e.expected + e.float);
+  const diff = r2(e.counted - expected);
+  const word = diff === 0 ? "exact" : diff < 0 ? `SHORT GH₵${(-diff).toFixed(2)}` : `over GH₵${diff.toFixed(2)}`;
+  await db.transaction("rw", [db.audit, db.outbox, db.meta], async () => {
+    await logAudit({
+      shop_id: e.shop_id, actor: e.actor, action: "cash_count", amount: diff,
+      summary: `Cash count (${e.scope}): counted GH₵${e.counted.toFixed(2)}, expected GH₵${expected.toFixed(2)} → ${word}${e.note ? ` · ${e.note}` : ""}`,
+      details: { scope: e.scope, sales_cash: r2(e.expected), float: r2(e.float), expected, counted: r2(e.counted), diff, note: e.note ?? "" },
+    });
+  });
+  requestSync();
+  return diff;
+}
+
+export async function logDrawerOpen(shop_id: string, actor: Actor, approvedBy: string | null, reason: string) {
+  await db.transaction("rw", [db.audit, db.outbox, db.meta], async () => {
+    await logAudit({ shop_id, actor, action: "drawer_open", approved_by: approvedBy, summary: `Cash drawer opened without a sale${reason ? ` · ${reason}` : ""}`, details: { reason } });
+  });
   requestSync();
 }

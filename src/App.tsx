@@ -20,6 +20,7 @@ const Settings = lazy(() => import("./pages/app/Settings"));
 const MyShift = lazy(() => import("./pages/app/MyShift"));
 const Dashboard = lazy(() => import("./pages/owner/Dashboard"));
 const Staff = lazy(() => import("./pages/owner/Staff"));
+const Activity = lazy(() => import("./pages/owner/Activity"));
 
 const Loading = () => <div className="grid h-full place-items-center p-10 text-navy-300">Loading…</div>;
 
@@ -74,6 +75,7 @@ export default function App() {
             <Route path="receive" element={<ReceiveStock />} />
             <Route path="reports" element={<Reports />} />
             <Route path="staff" element={<Staff />} />
+            <Route path="activity" element={<RequireRole min="owner"><Activity /></RequireRole>} />
             <Route path="settings" element={<RequireRole min="manager"><Settings /></RequireRole>} />
           </Route>
           <Route path="*" element={<RoleHome />} />

@@ -87,7 +87,8 @@ export interface DayReport {
   net: number;
   cash: number;
   momo: number;
-  profit: number;
+  /** null = hidden (manager not allowed to see profit) */
+  profit: number | null;
   top: { name: string; qty: number; total: number }[];
 }
 
@@ -109,8 +110,7 @@ export function buildDayReport(r: DayReport, shop: Shop): RLine[] {
     { t: twoCols("Mobile Money", plainMoney(r.momo), cols) },
     { t: twoCols("CASH IN DRAWER", plainMoney(r.cash), cols), bold: true },
     { hr: true },
-    { t: twoCols("Gross profit", plainMoney(r.profit), cols) },
-    { hr: true },
+    ...(r.profit == null ? [] : ([{ t: twoCols("Gross profit", plainMoney(r.profit), cols) }, { hr: true }] as RLine[])),
     { t: "TOP ITEMS", bold: true },
     ...r.top.slice(0, 10).map((x) => ({ t: twoCols(`${x.qty} x ${x.name}`, plainMoney(x.total), cols) })),
     { hr: true },

@@ -2,8 +2,10 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Ban, Banknote, BookUser, CalendarClock, ChevronRight, CloudUpload, Coins, PackageMinus, PackageX, Percent, Printer, ShoppingCart, TrendingUp, Wallet } from "lucide-react";
-import { db, type Sale } from "../../db/db";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Ban, Banknote, BookUser, CalendarClock, ChevronRight, CloudUpload, Coins, Inbox, PackageMinus, PackageX, Percent, Printer, ShieldCheck, ShoppingCart, Tag, TrendingUp, Wallet } from "lucide-react";
+import { db, type AuditEntry, type Sale } from "../../db/db";
+import { allowed } from "../../lib/perms";
+import { CashCountModal } from "../../components/CashCount";
 import { useSession } from "../../lib/session";
 import { addDays, cedi, fmtTime, initials, r2, startOfDay, toISODate } from "../../lib/format";
 import { SaleModal } from "../app/Sales";
@@ -14,6 +16,9 @@ const profitOf = (xs: Sale[]) => r2(xs.reduce((a, s) => a + s.total - s.items.re
 export default function Dashboard() {
   const { staff, shop, rent } = useSession();
   const [open, setOpen] = useState<Sale | null>(null);
+  const [counting, setCounting] = useState(false);
+  const seeProfit = allowed(staff, "profit");
+  const isOwner = staff?.role === "owner";
   const today = startOfDay();
   const weekStart = addDays(today, -6);
 
@@ -22,6 +27,7 @@ export default function Dashboard() {
   const products = useLiveQuery(() => db.products.toArray(), []) ?? [];
   const staffAll = useLiveQuery(() => db.staff.toArray(), []) ?? [];
   const pending = useLiveQuery(() => db.outbox.count(), []) ?? 0;
+  const audit = useLiveQuery(() => db.audit.where("created_at").aboveOrEqual(today.toISOString()).toArray(), [today.getTime()]) ?? [];
 
   const d = useMemo(() => {
     const t0 = today.toISOString();
@@ -60,6 +66,9 @@ export default function Dashboard() {
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const alerts = d.voided.length + shrink.length + d.discounts.length;
+  const signs = useMemo(() => warningSigns(audit, new Set(staffAll.filter((x) => x.role === "owner").map((x) => x.id))), [audit, staffAll]);
+  const counts = audit.filter((a) => a.action === "cash_count").sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const lastCount = counts[0];
 
   return (
     <div className="mx-auto max-w-7xl p-4 lg:p-8">
@@ -99,8 +108,12 @@ export default function Dashboard() {
 
       {/* Money cards */}
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Money label="Profit today" value={cedi(d.profit)} sub={d.sales ? `${((d.profit / d.sales) * 100).toFixed(0)}% margin` : "No sales yet"} icon={<Coins className="size-5" />} tone="gold" />
-        <Money label="Cash expected in drawer" value={cedi(d.cash)} sub="Count it at closing" icon={<Banknote className="size-5" />} tone="sea" />
+        {seeProfit
+          ? <Money label="Profit today" value={cedi(d.profit)} sub={d.sales ? `${((d.profit / d.sales) * 100).toFixed(0)}% margin` : "No sales yet"} icon={<Coins className="size-5" />} tone="gold" />
+          : <Money label="Discounts today" value={cedi(d.discounts.reduce((a, s) => a + s.discount, 0))} sub={`${d.discounts.length} receipt(s) · profit: owner only`} icon={<Coins className="size-5" />} tone="gold" />}
+        <Money label="Cash expected in drawer" value={cedi(d.cash)} icon={<Banknote className="size-5" />} tone="sea"
+          sub={lastCount ? `Counted ${fmtTime(lastCount.created_at)} by ${lastCount.staff_name}: ${Number(lastCount.amount) === 0 ? "exact" : Number(lastCount.amount) < 0 ? `SHORT ${cedi(-Number(lastCount.amount))}` : `over ${cedi(Number(lastCount.amount))}`}` : "Count it at closing"}
+          action={<button onClick={() => setCounting(true)} className="mt-2 inline-flex items-center gap-1 rounded-lg bg-sea-50 px-2.5 py-1 text-xs font-bold text-sea-700 hover:bg-sea-100"><Coins className="size-3.5" /> Count cash</button>} />
         <Money label="MoMo received" value={cedi(d.momo)} sub="Check your MoMo wallet" icon={<Wallet className="size-5" />} tone="navy" />
         <Money label="Average sale" value={cedi(d.count ? r2(d.sales / d.count) : 0)} sub={`${d.count} receipt${d.count === 1 ? "" : "s"} today`} icon={<ShoppingCart className="size-5" />} tone="coral" to="/app/owner/sales" />
       </div>
@@ -133,17 +146,28 @@ export default function Dashboard() {
 
         {/* Watch list */}
         <section className="card p-5">
-          <h2 className="mb-1 flex items-center gap-2 font-bold"><AlertTriangle className="size-4 text-coral-500" /> Watch list</h2>
-          <p className="mb-3 text-xs text-navy-400">Things worth checking to stop losses.</p>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 font-bold"><AlertTriangle className="size-4 text-coral-500" /> {isOwner ? "Today's warning signs" : "Watch list"}</h2>
+            {isOwner && <Link to="/app/owner/activity" className="flex items-center text-xs font-semibold text-sea-600 hover:underline">Activity log <ChevronRight className="size-3.5" /></Link>}
+          </div>
+          <p className="mb-3 text-xs text-navy-400">{isOwner ? "What staff did today that can hide theft. From the activity log nobody can delete." : "Things worth checking to stop losses."}</p>
+          {isOwner && (
+            <ul className="mb-2 space-y-2">
+              {signs.map((x) => <Watch key={x.key} icon={x.icon} tone={x.tone} title={x.title} detail={x.detail} to={`/app/owner/activity?type=${x.key}`} />)}
+              {signs.length === 0 && <li className="rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-700">✓ No cancelled sales, price cuts, discounts, stock removals or drawer openings by staff today.</li>}
+            </ul>
+          )}
           <ul className="space-y-2">
+            {!isOwner && <>
             <Watch icon={<Ban className="size-4" />} tone={d.voided.length ? "coral" : "ok"} title={`${d.voided.length} voided sale(s)`} detail={d.voided.slice(0, 2).map((s) => `${s.staff_name}: ${cedi(s.total)} (${s.void_reason})`).join(" · ") || "None today"} to="/app/owner/sales" />
             <Watch icon={<Percent className="size-4" />} tone={d.discounts.length ? "gold" : "ok"} title={`${d.discounts.length} discount(s) given`} detail={d.discounts.length ? `Total ${cedi(d.discounts.reduce((a, s) => a + s.discount, 0))}` : "None today"} to="/app/owner/sales" />
             <Watch icon={<PackageMinus className="size-4" />} tone={shrink.length ? "coral" : "ok"} title={`${shrink.length} stock removal(s)`} detail={shrink.slice(0, 2).map((m) => `${m.staff_name}: ${m.qty_change} ${pname.get(m.product_id) ?? ""}${m.note ? ` (${m.note})` : ""}`).join(" · ") || "No manual stock removals"} to="/app/owner/products" />
+            </>}
             <Watch icon={<PackageX className="size-4" />} tone={out.length ? "coral" : low.length ? "gold" : "ok"} title={`${out.length} out of stock · ${low.length} low`} detail={[...out, ...low].slice(0, 3).map((p) => p.name).join(", ") || "Stock looks good"} to="/app/owner/products" />
             {pending > 0 && <Watch icon={<CloudUpload className="size-4" />} tone="gold" title={`${pending} change(s) waiting to upload`} detail="Will upload when internet returns" to="/app/owner/settings" />}
             {rent && <Watch icon={<CalendarClock className="size-4" />} tone={rent.daysLeft < 0 ? "coral" : rent.daysLeft <= 5 ? "gold" : "ok"} title={rent.daysLeft >= 0 ? `TaadiPOS paid · ${rent.daysLeft} day(s) left` : `TaadiPOS rent overdue`} detail={`${cedi(shop?.monthly_fee ?? 0)}/month, cash`} to="/app/owner/settings" />}
           </ul>
-          {alerts === 0 && <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-700">✓ Nothing suspicious today.</p>}
+          {!isOwner && alerts === 0 && <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-700">✓ Nothing suspicious today.</p>}
         </section>
       </div>
 
@@ -179,17 +203,19 @@ export default function Dashboard() {
       </div>
 
       <SaleModal sale={open} onClose={() => setOpen(null)} />
+      <CashCountModal open={counting} onClose={() => setCounting(false)} expected={d.cash} scope="Whole shop, today" />
     </div>
   );
 }
 
-function Money({ label, value, sub, icon, tone, to }: { label: string; value: string; sub: string; icon: React.ReactNode; tone: "gold" | "sea" | "navy" | "coral"; to?: string }) {
+function Money({ label, value, sub, icon, tone, to, action }: { label: string; value: string; sub: string; icon: React.ReactNode; tone: "gold" | "sea" | "navy" | "coral"; to?: string; action?: React.ReactNode }) {
   const ring = { gold: "bg-gold-50 text-gold-600", sea: "bg-sea-50 text-sea-600", navy: "bg-navy-50 text-navy-700", coral: "bg-coral-50 text-coral-600" }[tone];
   const body = (
     <div className="card h-full p-4 transition hover:shadow-[var(--shadow-lift)] lg:p-5">
       <div className="flex items-start justify-between gap-2"><span className="text-xs font-semibold text-navy-500 lg:text-sm">{label}</span><span className={clsx("grid size-9 shrink-0 place-items-center rounded-xl", ring)}>{icon}</span></div>
       <div className="mt-2 font-display text-xl font-extrabold tabular lg:text-2xl">{value}</div>
       <div className="mt-0.5 text-xs text-navy-400">{sub}</div>
+      {action}
     </div>
   );
   return to ? <Link to={to}>{body}</Link> : body;
@@ -214,4 +240,35 @@ function Quick({ to, icon, title, text }: { to: string; icon: React.ReactNode; t
       <ChevronRight className="size-4 text-navy-300" />
     </Link>
   );
+}
+
+type Sign = { key: string; icon: React.ReactNode; tone: "ok" | "gold" | "coral"; title: string; detail: string };
+const names = (xs: AuditEntry[]) => [...new Set(xs.map((x) => x.staff_name))].join(", ");
+const sumAmt = (xs: AuditEntry[]) => r2(xs.reduce((a, x) => a + Number(x.amount ?? 0), 0));
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Turns today's activity log into short, plain warnings for the owner (the owner's own actions are left out). */
+export function warningSigns(audit: AuditEntry[], ownerIds: Set<string>): Sign[] {
+  const staffDid = audit.filter((a) => !(a.staff_id && ownerIds.has(a.staff_id)));
+  const of = (k: string) => staffDid.filter((a) => a.action === k);
+  const out: Sign[] = [];
+  const voids = of("void_sale");
+  if (voids.length) out.push({ key: "void_sale", icon: <Ban className="size-4" />, tone: "coral", title: `${plural(voids.length, "sale", "sales")} cancelled (${cedi(sumAmt(voids))}) by ${names(voids)}`, detail: voids.slice(0, 2).map((v) => `${String(v.details.receipt_no ?? "")} ${v.approved_by ? `· OK by ${v.approved_by}` : "· no approval needed"}`).join(" · ") });
+  const cuts = of("price_till");
+  if (cuts.length) out.push({ key: "price_till", icon: <Tag className="size-4" />, tone: "coral", title: `${plural(cuts.length, "price cut", "price cuts")} at the till (${cedi(sumAmt(cuts))} less)`, detail: `By ${names(cuts)}` });
+  const disc = of("discount");
+  if (disc.length) out.push({ key: "discount", icon: <Percent className="size-4" />, tone: "gold", title: `${plural(disc.length, "discount", "discounts")} (${cedi(sumAmt(disc))})`, detail: `By ${names(disc)}` });
+  const prod = of("product_price");
+  if (prod.length) out.push({ key: "product_price", icon: <Tag className="size-4" />, tone: "gold", title: `${plural(prod.length, "product price change", "product price changes")}`, detail: prod.slice(0, 2).map((x) => x.summary).join(" · ") });
+  const down = of("stock_down");
+  if (down.length) out.push({ key: "stock_down", icon: <PackageMinus className="size-4" />, tone: "coral", title: `Stock lowered on ${down.slice(0, 2).map((x) => `${String(x.details.name ?? "?")} ×${String(x.details.qty ?? "")}`).join(", ")}${down.length > 2 ? ` +${down.length - 2} more` : ""}`, detail: `${cedi(sumAmt(down))} at cost · by ${names(down)}` });
+  const drawer = of("drawer_open");
+  if (drawer.length) out.push({ key: "drawer_open", icon: <Inbox className="size-4" />, tone: "gold", title: `Cash drawer opened ${plural(drawer.length, "time", "times")} without a sale`, detail: `By ${names(drawer)}` });
+  const counts = audit.filter((a) => a.action === "cash_count");
+  const short = counts.filter((c) => Number(c.amount) < 0);
+  if (short.length) out.push({ key: "cash_count", icon: <Banknote className="size-4" />, tone: "coral", title: `Cash SHORT ${cedi(-sumAmt(short))}`, detail: short.map((c) => `${c.staff_name}: short ${cedi(-Number(c.amount))}`).join(" · ") });
+  else if (counts.length) out.push({ key: "cash_count", icon: <Banknote className="size-4" />, tone: "ok", title: `Cash counted ${plural(counts.length, "time", "times")} · no shortage`, detail: counts.map((c) => c.staff_name).join(", ") });
+  const approved = staffDid.filter((a) => a.approved_by);
+  if (approved.length) out.push({ key: "approved", icon: <ShieldCheck className="size-4" />, tone: "ok", title: `${plural(approved.length, "action", "actions")} approved with a PIN`, detail: [...new Set(approved.map((a) => a.approved_by))].map((n) => `by ${n}`).join(", ") });
+  return out;
 }

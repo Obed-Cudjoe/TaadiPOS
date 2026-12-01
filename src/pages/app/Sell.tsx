@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import {
-  Banknote, Camera, CheckCircle2, SwitchCamera, ChevronRight, CircleDollarSign, Minus, PackageX, PauseCircle, Percent, Plus, Printer,
-  ScanBarcode, Search, ShoppingBag, Smartphone, Trash2, X, PlayCircle,
+  Banknote, Camera, CheckCircle2, SwitchCamera, ChevronRight, CircleDollarSign, Minus, PackageX, PauseCircle, Pencil, Percent, Plus, Printer,
+  ScanBarcode, Search, ShieldCheck, ShoppingBag, Smartphone, Trash2, X, PlayCircle,
 } from "lucide-react";
 import { db, type PaymentMethod, type Product, type Sale } from "../../db/db";
 import { completeSale, type CartLine } from "../../db/actions";
@@ -14,12 +14,17 @@ import { cameraErrorMessage, cameraScanSupported, listCameras, startCameraScan, 
 import { getPrinterSettings, printLines } from "../../hardware/printer";
 import { buildSaleReceipt } from "../../hardware/receipt";
 import { Button, Modal, Segmented, useToast } from "../../components/ui";
+import { useApproval } from "../../components/OwnerApproval";
+import { allowed, discountMax } from "../../lib/perms";
 
-interface HeldCart { id: string; at: string; lines: { productId: string; qty: number; price: number }[]; label: string }
+interface HeldCart { id: string; at: string; lines: { productId: string; qty: number; price: number; okBy?: string | null }[]; label: string }
 
 export default function Sell() {
-  const { shop, staff, can } = useSession();
+  const { shop, staff } = useSession();
   const toast = useToast();
+  const { gate, approval } = useApproval();
+  const [discountOkBy, setDiscountOkBy] = useState<string | null>(null);
+  const [priceFor, setPriceFor] = useState<CartLine | null>(null);
   const products = useLiveQuery(() => db.products.filter((p) => p.active).toArray(), []) ?? [];
   const categories = useLiveQuery(() => db.categories.orderBy("sort").filter((c) => !c.deleted).toArray(), []) ?? [];
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
@@ -37,6 +42,7 @@ export default function Sell() {
   const [camOpen, setCamOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const kicked = useRef(new Set<string>());
 
   useEffect(() => localStorage.setItem("taadi-held", JSON.stringify(held)), [held]);
 
@@ -84,17 +90,17 @@ export default function Sell() {
   const setQty = (id: string, qty: number) =>
     setLines((ls) => (qty <= 0 ? ls.filter((l) => l.product.id !== id) : ls.map((l) => (l.product.id === id ? { ...l, qty: r2(qty) } : l))));
 
-  const clear = () => { setLines([]); setDiscount(0); };
+  const clear = () => { setLines([]); setDiscount(0); setDiscountOkBy(null); };
 
   const hold = () => {
     if (!lines.length) return;
     const label = `Customer ${held.length + 1}`;
-    setHeld((h) => [...h, { id: crypto.randomUUID(), at: new Date().toISOString(), label, lines: lines.map((l) => ({ productId: l.product.id, qty: l.qty, price: l.price })) }]);
+    setHeld((h) => [...h, { id: crypto.randomUUID(), at: new Date().toISOString(), label, lines: lines.map((l) => ({ productId: l.product.id, qty: l.qty, price: l.price, okBy: l.price_ok_by ?? null })) }]);
     clear();
     toast(`Sale held as "${label}". Serve the next customer.`);
   };
   const resume = (h: HeldCart) => {
-    const restored = h.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: l.price })).filter((l) => l.product);
+    const restored = h.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: l.price, price_ok_by: l.okBy ?? null })).filter((l) => l.product);
     if (lines.length) hold();
     setLines(restored);
     setHeld((x) => x.filter((y) => y.id !== h.id));
@@ -103,7 +109,15 @@ export default function Sell() {
 
   const finish = async (method: PaymentMethod, paid: number) => {
     if (!shop || !staff) return;
-    const sale = await completeSale({ shop, staff, lines, discount, method, paid });
+    // The basket may have shrunk after the discount was given, making it a bigger % than allowed → check again
+    let okBy = discountOkBy;
+    const pctNow = subtotal > 0 ? (discount / subtotal) * 100 : 0;
+    if (discount > 0 && !okBy && pctNow > discountMax(staff) + 0.01) {
+      const ok = await gate("discount", `Discount ${cedi(discount)} (${pctNow.toFixed(0)}% of ${cedi(subtotal)})`, { alone: false, approver: (s) => s.active && discountMax(s) + 0.01 >= pctNow });
+      if (!ok) return;
+      okBy = ok.by;
+    }
+    const sale = await completeSale({ shop, staff, lines, discount, method, paid, discount_ok_by: okBy });
     setPayOpen(false);
     setDone(sale);
     clear();
@@ -115,15 +129,20 @@ export default function Sell() {
   const printReceipt = async (sale: Sale) => {
     if (!shop) return;
     try {
-      await printLines(buildSaleReceipt(sale, shop), shop, { drawer: sale.payment_method === "cash" });
+      // The drawer opens once per cash sale (if switched on in printer settings). Printing the same receipt
+      // again must NOT open it again — that would be a drawer opening without a sale.
+      const first = !kicked.current.has(sale.id);
+      kicked.current.add(sale.id);
+      await printLines(buildSaleReceipt(sale, shop), shop, { drawer: first && sale.payment_method === "cash" ? undefined : false });
     } catch (e) { toast((e as Error).message, "error"); }
   };
 
   const cart = (
     <CartPanel
       lines={lines} subtotal={subtotal} discount={discount} total={total} itemCount={itemCount}
-      canEditPrice={can("manager")} setQty={setQty}
+      canEditPrice={allowed(staff, "price")} setQty={setQty}
       setPrice={(id, price) => setLines((ls) => ls.map((l) => (l.product.id === id ? { ...l, price } : l)))}
+      onAskPrice={(l) => setPriceFor(l)}
       onClear={clear} onHold={hold} onDiscount={() => setDiscOpen(true)} onCharge={() => setPayOpen(true)}
       onClose={() => setCartOpen(false)}
     />
@@ -233,7 +252,28 @@ export default function Sell() {
       )}
 
       <PaymentModal open={payOpen} total={total} onClose={() => setPayOpen(false)} onPay={finish} />
-      <DiscountModal open={discOpen} subtotal={subtotal} current={discount} allowed={can("manager")} onClose={() => setDiscOpen(false)} onApply={(d) => { setDiscount(d); setDiscOpen(false); }} />
+      <DiscountModal open={discOpen} subtotal={subtotal} current={discount} maxPct={discountMax(staff)} onClose={() => setDiscOpen(false)}
+        onApply={async (d) => {
+          const pct = subtotal > 0 ? (d / subtotal) * 100 : 0;
+          if (d > 0 && pct > discountMax(staff) + 0.01) {
+            const ok = await gate("discount", `Discount ${cedi(d)} (${pct.toFixed(0)}% of ${cedi(subtotal)})`, { alone: false, approver: (s) => s.active && discountMax(s) + 0.01 >= pct });
+            if (!ok) return;
+            setDiscountOkBy(ok.by);
+          } else setDiscountOkBy(null);
+          setDiscount(d); setDiscOpen(false);
+        }} />
+      <PriceModal line={priceFor} onClose={() => setPriceFor(null)}
+        onApply={async (l, price) => {
+          let by: string | null = null;
+          if (price < l.product.price) {
+            const ok = await gate("price", `Sell ${l.product.name} at ${cedi(price)} instead of ${cedi(l.product.price)}`, { alone: false });
+            if (!ok) return;
+            by = ok.by;
+          }
+          setLines((ls) => ls.map((x) => (x.product.id === l.product.id ? { ...x, price, price_ok_by: by } : x)));
+          setPriceFor(null);
+        }} />
+      {approval}
       <DoneModal sale={done} onClose={() => { setDone(null); setTimeout(() => searchRef.current?.focus(), 50); }} onPrint={printReceipt} />
       <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title="Held sales" subtitle="Customers who stepped aside. Tap to continue their sale.">
         <div className="space-y-2">
@@ -269,7 +309,7 @@ function CatChip({ active, onClick, color, children }: { active: boolean; onClic
 // ------------------------------------------------------------------ Cart
 function CartPanel(props: {
   lines: CartLine[]; subtotal: number; discount: number; total: number; itemCount: number; canEditPrice: boolean;
-  setQty: (id: string, q: number) => void; setPrice: (id: string, p: number) => void; onClear: () => void; onHold: () => void;
+  setQty: (id: string, q: number) => void; setPrice: (id: string, p: number) => void; onAskPrice: (l: CartLine) => void; onClear: () => void; onHold: () => void;
   onDiscount: () => void; onCharge: () => void; onClose: () => void;
 }) {
   const { lines, subtotal, discount, total, itemCount } = props;
@@ -305,7 +345,11 @@ function CartPanel(props: {
                         <input type="number" step="0.5" min="0" value={l.price} onChange={(e) => props.setPrice(l.product.id, Math.max(0, Number(e.target.value)))}
                           className="w-16 rounded border-transparent bg-transparent px-1 tabular hover:border-navy-200 focus:border-sea-300 focus:bg-white focus:outline-none" />
                       </label>
-                    ) : <div className="text-xs text-navy-400 tabular">@ {cedi(l.price)}</div>}
+                    ) : (
+                      <button onClick={() => props.onAskPrice(l)} title="Change price (owner approves)" className="mt-0.5 flex items-center gap-1 text-xs text-navy-400 tabular hover:text-sea-700">
+                        @ {cedi(l.price)}{l.price !== l.product.price && <span className="chip bg-gold-50 px-1.5 text-[10px] text-gold-700">{l.price_ok_by ? `OK by ${l.price_ok_by}` : "changed"}</span>}<Pencil className="size-3 opacity-60" />
+                      </button>
+                    )}
                   </div>
                   <div className="font-display text-[15px] font-bold tabular text-navy-900">{cedi(l.qty * l.price)}</div>
                 </div>
@@ -439,16 +483,18 @@ function PaymentModal({ open, total, onClose, onPay }:
   );
 }
 
-function DiscountModal({ open, subtotal, current, allowed, onClose, onApply }: { open: boolean; subtotal: number; current: number; allowed: boolean; onClose: () => void; onApply: (d: number) => void }) {
+function DiscountModal({ open, subtotal, current, maxPct, onClose, onApply }: { open: boolean; subtotal: number; current: number; maxPct: number; onClose: () => void; onApply: (d: number) => void }) {
   const [v, setV] = useState("");
   const [pct, setPct] = useState(false);
   useEffect(() => { if (open) setV(current ? String(current) : ""); }, [open, current]);
   const value = r2(Math.min(subtotal, pct ? (subtotal * Number(v || 0)) / 100 : Number(v || 0)));
+  const over = value > 0 && subtotal > 0 && (value / subtotal) * 100 > maxPct + 0.01;
   return (
-    <Modal open={open} onClose={onClose} size="sm" title="Discount" footer={<><Button variant="ghost" onClick={() => onApply(0)}>Remove</Button><Button disabled={!allowed} onClick={() => onApply(value)}>Apply {cedi(value)}</Button></>}>
-      {!allowed && <p className="mb-3 rounded-xl bg-gold-50 p-3 text-sm text-gold-600">Only a manager or owner can give discounts. Ask them to switch in with their PIN.</p>}
+    <Modal open={open} onClose={onClose} size="sm" title="Discount" footer={<><Button variant="ghost" onClick={() => onApply(0)}>Remove</Button><Button onClick={() => onApply(value)}>{over ? <><ShieldCheck className="size-4" /> Ask owner · {cedi(value)}</> : <>Apply {cedi(value)}</>}</Button></>}>
+      {maxPct < 100 && <p className="mb-3 rounded-xl bg-gold-50 p-3 text-sm text-gold-700">{maxPct > 0 ? `You can give up to ${maxPct}% alone.` : "You can't give discounts alone."} Bigger discounts need the owner's PIN.</p>}
       <Segmented value={pct ? "p" : "a"} onChange={(x) => setPct(x === "p")} options={[{ value: "a", label: "GH₵ amount" }, { value: "p", label: "Percent %" }]} />
-      <input autoFocus className="input mt-3 h-14 text-2xl font-bold" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value.replace(/[^\d.]/g, ""))} placeholder={pct ? "10" : "5.00"} disabled={!allowed} />
+      <input autoFocus className="input mt-3 h-14 text-2xl font-bold" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value.replace(/[^\d.]/g, ""))} placeholder={pct ? "10" : "5.00"} />
+      {value > 0 && <p className="mt-2 text-xs text-navy-400">{cedi(value)} = {subtotal ? ((value / subtotal) * 100).toFixed(0) : 0}% of {cedi(subtotal)}</p>}
     </Modal>
   );
 }
@@ -556,6 +602,21 @@ export function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: 
         </p>
       )}
       <Button className="mt-4 w-full" variant="outline" onClick={onClose}>Done</Button>
+    </Modal>
+  );
+}
+
+function PriceModal({ line, onClose, onApply }: { line: CartLine | null; onClose: () => void; onApply: (l: CartLine, price: number) => void }) {
+  const [v, setV] = useState("");
+  useEffect(() => { if (line) setV(String(line.price)); }, [line]);
+  if (!line) return null;
+  const price = r2(Math.max(0, Number(v || 0)));
+  const lower = price < line.product.price;
+  return (
+    <Modal open onClose={onClose} size="sm" title={`Price: ${line.product.name}`} subtitle={`Normal price ${cedi(line.product.price)}`}
+      footer={<><Button variant="ghost" onClick={() => onApply(line, line.product.price)}>Normal price</Button><Button onClick={() => onApply(line, price)}>{lower ? <><ShieldCheck className="size-4" /> Ask owner</> : "Apply"}</Button></>}>
+      <input autoFocus aria-label="New price" className="input h-14 text-2xl font-bold" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value.replace(/[^\d.]/g, ""))} />
+      {lower && <p className="mt-2 text-sm text-gold-700">Selling below the normal price needs the owner's PIN. It's written in the activity log.</p>}
     </Modal>
   );
 }

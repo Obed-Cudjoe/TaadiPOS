@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Banknote, Coins, Printer, ReceiptText, ShoppingBasket, TrendingUp } from "lucide-react";
 import { db } from "../../db/db";
 import { useSession } from "../../lib/session";
+import { allowed } from "../../lib/perms";
 import { addDays, cedi, fmtDate, r2, startOfDay, toISODate } from "../../lib/format";
 import { buildDayReport, type DayReport } from "../../hardware/receipt";
 import { printLines } from "../../hardware/printer";
@@ -13,6 +14,7 @@ type Range = "today" | "yesterday" | "7d" | "30d";
 export default function Reports() {
   const { shop, staff } = useSession();
   const toast = useToast();
+  const seeProfit = allowed(staff, "profit");
   const [range, setRange] = useState<Range>("today");
   const { from, to, days } = useMemo(() => {
     const today = startOfDay();
@@ -62,7 +64,7 @@ export default function Reports() {
   const printZ = async () => {
     if (!shop) return;
     const rep: DayReport = { from: toISODate(from), to: toISODate(addDays(to, -1)), staff: staff?.name ?? "", count: r.count, voided: r.voided, gross: r.gross, discount: r.discount,
-      net: r.net, cash: r.cash, momo: r.momo, profit: r.profit, top: r.top };
+      net: r.net, cash: r.cash, momo: r.momo, profit: seeProfit ? r.profit : null, top: r.top };
     try { await printLines(buildDayReport(rep, shop), shop, { drawer: false }); } catch (e) { toast((e as Error).message, "error"); }
   };
 
@@ -80,7 +82,9 @@ export default function Reports() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Net sales" value={cedi(r.net)} sub={`${r.count} receipts${r.voided ? ` · ${r.voided} voided` : ""}`} icon={<TrendingUp className="size-5" />} />
-        <Stat label="Gross profit" value={cedi(r.profit)} sub={r.net ? `${((r.profit / r.net) * 100).toFixed(0)}% margin` : "—"} icon={<Coins className="size-5" />} tone="gold" />
+        {seeProfit
+          ? <Stat label="Gross profit" value={cedi(r.profit)} sub={r.net ? `${((r.profit / r.net) * 100).toFixed(0)}% margin` : "—"} icon={<Coins className="size-5" />} tone="gold" />
+          : <Stat label="Discounts given" value={cedi(r.discount)} sub="Profit: owner only" icon={<Coins className="size-5" />} tone="gold" />}
         <Stat label="Cash in drawer" value={cedi(r.cash)} sub={`MoMo: ${cedi(r.momo)}`} icon={<Banknote className="size-5" />} tone="navy" />
         <Stat label="Average basket" value={cedi(r.avg)} sub="Per customer" icon={<ShoppingBasket className="size-5" />} tone="coral" />
       </div>

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { BarChart3, KeyRound, Crown, LayoutDashboard, Lock, Menu, Package, Receipt, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, KeyRound, Crown, ShieldCheck, LayoutDashboard, Lock, Menu, Package, Receipt, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
 import { useSession } from "../lib/session";
 import { useSyncState } from "../db/sync";
 import { initials } from "../lib/format";
@@ -18,6 +18,7 @@ const NAV = [
   { to: "/app/owner/receive", label: "Receive stock", icon: ScanLine },
   { to: "/app/owner/reports", label: "Reports", icon: BarChart3 },
   { to: "/app/owner/staff", label: "Staff", icon: Users },
+  { to: "/app/owner/activity", label: "Activity log", icon: ShieldCheck, ownerOnly: true },
   { to: "/app/owner/settings", label: "Settings", icon: Settings },
 ];
 const MOBILE = [NAV[0]!, NAV[1]!, NAV[2]!, NAV[3]!];
@@ -28,6 +29,7 @@ export function OwnerShell({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState(false);
   const loc = useLocation();
   const title = staff?.role === "owner" ? "Owner panel" : "Manager panel";
+  const nav = NAV.filter((n) => !("ownerOnly" in n) || staff?.role === "owner");
 
   return (
     <div className="flex h-dvh flex-col bg-[#F4F2EC] lg:flex-row">
@@ -45,7 +47,7 @@ export function OwnerShell({ children }: { children: ReactNode }) {
           <div className="truncate text-xs text-navy-300">{shop?.area || shop?.address} · {shop?.code}</div>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 px-3">
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end}
               className={({ isActive }) => clsx("flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition",
                 isActive ? "bg-gold-400 text-navy-950 shadow-[0_8px_24px_-10px_rgb(245_183_0/0.8)]" : "text-navy-200 hover:bg-white/5 hover:text-white")}>
@@ -114,7 +116,7 @@ export function OwnerShell({ children }: { children: ReactNode }) {
               <button onClick={() => setMenu(false)} className="rounded-lg p-2 hover:bg-navy-50"><X className="size-5" /></button>
             </div>
             <div className="grid grid-cols-3 gap-2">
-              {NAV.map((n) => (
+              {nav.map((n) => (
                 <Link key={n.to} to={n.to} onClick={() => setMenu(false)}
                   className={clsx("flex flex-col items-center gap-1.5 rounded-2xl p-3 text-center text-xs font-semibold ring-1", loc.pathname === n.to ? "bg-gold-50 text-navy-900 ring-gold-300" : "ring-navy-100 text-navy-600")}>
                   <n.icon className="size-5" />{n.label}

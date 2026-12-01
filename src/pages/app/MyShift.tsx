@@ -1,22 +1,25 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { Banknote, Clock3, Receipt as ReceiptIcon, Smartphone } from "lucide-react";
+import { Banknote, Clock3, Coins, Receipt as ReceiptIcon, Smartphone } from "lucide-react";
 import { db, type Sale } from "../../db/db";
 import { useSession } from "../../lib/session";
 import { cedi, fmtTime, r2, startOfDay } from "../../lib/format";
-import { Empty, PageHeader } from "../../components/ui";
+import { Button, Empty, PageHeader } from "../../components/ui";
+import { CashCountModal } from "../../components/CashCount";
 import { SaleModal } from "./Sales";
 
 /** Seller view: ONLY this cashier's sales for today. No profit, no other staff. */
 export default function MyShift() {
   const { staff } = useSession();
   const [open, setOpen] = useState<Sale | null>(null);
+  const [counting, setCounting] = useState(false);
   const from = startOfDay().toISOString();
   const mine = useLiveQuery(() => (staff ? db.sales.where("created_at").aboveOrEqual(from).filter((s) => s.staff_id === staff.id).reverse().toArray() : []), [staff?.id, from]) ?? [];
   const ok = mine.filter((s) => s.status === "completed");
   const by = (m: string) => r2(ok.filter((s) => s.payment_method === m).reduce((a, s) => a + s.total, 0));
   const total = r2(ok.reduce((a, s) => a + s.total, 0));
+  const counts = useLiveQuery(() => (staff ? db.audit.where("created_at").aboveOrEqual(from).filter((a) => a.action === "cash_count" && a.staff_id === staff.id).toArray() : []), [staff?.id, from]) ?? [];
   return (
     <div className="mx-auto max-w-4xl p-4 lg:p-8">
       <PageHeader title="My shift" subtitle={`${staff?.name} · today`} />
@@ -29,7 +32,11 @@ export default function MyShift() {
             <div key={x.k} className="rounded-2xl bg-white/15 p-3"><div className="flex items-center gap-1.5 text-xs font-semibold text-sea-50"><x.i className="size-3.5" />{x.k}</div><div className="mt-0.5 font-display text-lg font-extrabold tabular">{cedi(x.v)}</div></div>
           ))}
         </div>
-        <p className="mt-4 text-xs text-sea-100">Cash you should hand over: <b className="text-white">{cedi(by("cash"))}</b>.</p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-sea-100">Cash you should hand over: <b className="text-white">{cedi(by("cash"))}</b>.</p>
+          <Button size="sm" variant="gold" onClick={() => setCounting(true)}><Coins className="size-4" /> Count my cash</Button>
+        </div>
+        {counts.map((c) => <p key={c.id} className="mt-2 rounded-xl bg-white/15 px-3 py-2 text-xs">{fmtTime(c.created_at)} · {c.summary.replace(/^Cash count \([^)]*\): /, "")}</p>)}
       </div>
       <div className="card mt-4 overflow-hidden">
         {mine.length === 0 ? <Empty icon={<ReceiptIcon className="size-7" />} title="No sales yet" text="Your sales today will show here." /> : (
@@ -46,8 +53,9 @@ export default function MyShift() {
           </ul>
         )}
       </div>
-      <p className="mt-3 text-center text-xs text-navy-400">Need to cancel a sale? Call a manager. Only managers can void.</p>
+      <p className="mt-3 text-center text-xs text-navy-400">Need to cancel a sale? Tap it, then "Void sale". The owner approves with their PIN.</p>
       <SaleModal sale={open} onClose={() => setOpen(null)} />
+      <CashCountModal open={counting} onClose={() => setCounting(false)} expected={by("cash")} scope={`${staff?.name ?? ""}'s shift`} />
     </div>
   );
 }

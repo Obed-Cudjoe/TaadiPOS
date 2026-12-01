@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import clsx from "clsx";
+import { createPortal } from "react-dom";
 import { CheckCircle2, AlertTriangle, Info, X, Loader2 } from "lucide-react";
 
 // ------------------------------------------------------------------ Button
@@ -41,20 +42,28 @@ export function Field({ label, hint, error, className, ...rest }: InputHTMLAttri
 }
 
 // ------------------------------------------------------------------ Modal
+let modalSeq = 0;
+const modalStack: number[] = [];
 export function Modal({ open, onClose, title, subtitle, children, footer, size = "md" }:
   { open: boolean; onClose: () => void; title?: ReactNode; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode; size?: "sm" | "md" | "lg" | "xl" }) {
+  // Windows can open on top of each other (e.g. the camera over the product form): Esc closes only the top one.
+  const id = useRef(0);
   useEffect(() => {
     if (!open) return;
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    id.current = ++modalSeq;
+    modalStack.push(id.current);
+    const me = id.current;
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape" && modalStack[modalStack.length - 1] === me) onClose(); };
     window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
+    return () => { window.removeEventListener("keydown", h); const i = modalStack.indexOf(me); if (i >= 0) modalStack.splice(i, 1); };
   }, [open, onClose]);
   const typed = useRef(false);
   const [nudge, setNudge] = useState(false);
   useEffect(() => { if (open) typed.current = false; }, [open]);
   if (!open) return null;
   const w = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" }[size];
-  return (
+  // Rendered at page level so a window opened from inside another window is never squashed or clipped
+  return createPortal(
     <div data-modal className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/55 p-0 backdrop-blur-sm animate-fade sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -76,7 +85,8 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
         <div className="scrollbar-thin flex-1 overflow-y-auto px-6 py-5">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-navy-100 bg-navy-50/40 px-6 py-4">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

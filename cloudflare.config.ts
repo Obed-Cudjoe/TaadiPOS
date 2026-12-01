@@ -24,6 +24,9 @@ export default defineConfig({
       ASSETS: bindings.assets(),
       SUPABASE_URL: bindings.secret(),
       SUPABASE_SERVICE_ROLE_KEY: bindings.secret(),
+      // Workers AI: reads product names / barcode numbers from camera photos (Add with camera)
+      // (local `vite dev` needs `cf auth login` for this; the live site needs nothing extra)
+      AI: bindings.ai(),
     },
   },
 });

@@ -84,10 +84,19 @@ The first time, the browser asks to use the camera: click **Allow**. If you bloc
 Webcam tips:
 - Bright room. Hold the barcode **still**, inside the gold box, about a hand's length (15–25 cm) away.
 - Laptop webcams can't focus very close: if it won't read, move the item **further away**, not closer.
-- Tilt it slightly if a light reflects on shiny packets. Small barcodes on tiny sachets are hard for webcams; use a scanner or tap the product instead.
+- Tilt it slightly if a light reflects on shiny packets.
+- **Small barcodes:** hold them in the **middle** of the box. TaadiPOS enlarges and sharpens the middle of the picture, so bars as thin as one pixel can still be read. On phones, tap **2×** (it starts at 2× already) instead of bringing the phone very close, and tap the picture to focus. Dark shop? Tap the **flashlight**.
+- Still won't read? Tap **Barcode too small? Read the numbers instead** and take a photo of the numbers under the bars (needs internet), or type them. A wrong number is refused automatically (the last digit is a check).
 - The camera stays open, so you can show item after item. Holding the same item still won't add it twice; take it away and show it again to add another.
 - If the laptop has two cameras (built-in + USB), use the **Switch camera** button; TaadiPOS remembers your choice.
 - It works offline too: the barcode reader is saved on the device after the first use.
+
+**Add products with the camera (easiest for new shops).** Products → **Add with camera**. Three big steps, with a friendly voice that says what to do (tap the speaker button to turn it off):
+1. **Name**: show the front of the tin or packet and press **Take photo**. TaadiPOS reads the name for you (needs internet). You can also press the **microphone** and say the name, or type it.
+2. **Barcode**: show the black lines. It moves on by itself when it reads them. No barcode? Press **No barcode on it** and TaadiPOS makes one you can print. It warns you if that barcode is already saved.
+3. **Price**: type the selling price (and how many you have), then **Save product** → **Add another product**.
+
+The photo reader allows 80 photos per shop per day (12 a day in the free demo). Typing and speaking always work. The normal product form also has a **Read** button next to the name and a camera button next to the barcode.
 
 For a busy till a real scanner (GH₵150–300) is still faster, but the webcam is perfect for starting out or as a backup.
 

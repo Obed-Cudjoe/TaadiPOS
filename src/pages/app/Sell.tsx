@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import {
-  Banknote, Camera, CheckCircle2, SwitchCamera, ChevronRight, CircleDollarSign, Minus, PackageX, PauseCircle, Pencil, Percent, Plus, Printer,
+  Banknote, Camera, CheckCircle2, ChevronRight, CircleDollarSign, Minus, PackageX, PauseCircle, Pencil, Percent, Plus, Printer,
   ScanBarcode, Search, ShieldCheck, ShoppingBag, Smartphone, Trash2, X, PlayCircle,
 } from "lucide-react";
 import { db, type PaymentMethod, type Product, type Sale } from "../../db/db";
@@ -10,7 +10,9 @@ import { completeSale, type CartLine } from "../../db/actions";
 import { useSession } from "../../lib/session";
 import { cedi, initials, r2, fmtTime } from "../../lib/format";
 import { beep } from "../../lib/sound";
-import { cameraErrorMessage, cameraScanSupported, listCameras, startCameraScan, useBarcodeScanner, type CameraScan } from "../../hardware/scanner";
+import { cameraScanSupported, useBarcodeScanner } from "../../hardware/scanner";
+import { CameraModal } from "../../components/CameraScanModal";
+export { CameraModal };
 import { getPrinterSettings, printLines } from "../../hardware/printer";
 import { buildSaleReceipt } from "../../hardware/receipt";
 import { Button, Modal, Segmented, useToast } from "../../components/ui";
@@ -524,84 +526,6 @@ function DoneModal({ sale, onClose, onPrint }: { sale: Sale | null; onClose: () 
           <Button size="lg" onClick={onClose} autoFocus>New sale ↵</Button>
         </div>
       </div>
-    </Modal>
-  );
-}
-
-export function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: (c: string) => void }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const cb = useRef(onCode);
-  cb.current = onCode;
-  const [err, setErr] = useState("");
-  const [ready, setReady] = useState(false);
-  const [mirrored, setMirrored] = useState(false);
-  const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
-  const [deviceId, setDeviceId] = useState<string | undefined>(() => localStorage.getItem("taadi-camera") || undefined);
-  const [last, setLast] = useState<{ code: string; at: number } | null>(null);
-
-  useEffect(() => {
-    let scan: CameraScan | undefined;
-    let cancelled = false;
-    setReady(false); setErr("");
-    startCameraScan(ref.current!, (c) => { setLast({ code: c, at: Date.now() }); cb.current(c); }, { deviceId, onReady: () => !cancelled && setReady(true) })
-      .then(async (s) => {
-        if (cancelled) return s.stop();
-        scan = s; setMirrored(s.mirrored);
-        setCams(await listCameras());
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        // A saved camera that was unplugged: forget it and fall back to the default camera
-        if (deviceId && (e as { name?: string })?.name === "OverconstrainedError") { localStorage.removeItem("taadi-camera"); setDeviceId(undefined); return; }
-        setErr(cameraErrorMessage(e));
-      });
-    return () => { cancelled = true; scan?.stop(); };
-  }, [deviceId]);
-
-  const nextCam = () => {
-    if (cams.length < 2) return;
-    const i = cams.findIndex((c) => c.deviceId === deviceId);
-    const n = cams[(i + 1) % cams.length]!;
-    localStorage.setItem("taadi-camera", n.deviceId);
-    setDeviceId(n.deviceId);
-  };
-  const [, rerender] = useState(0);
-  useEffect(() => { if (!last) return; const t = setTimeout(() => rerender((n) => n + 1), 1600); return () => clearTimeout(t); }, [last]);
-  const fresh = !!last && Date.now() - last.at < 1500;
-
-  return (
-    <Modal open onClose={onClose} title="Scan with camera" subtitle="Hold the barcode inside the gold box, about a hand's length (15–25 cm) from the camera.">
-      <div className="relative overflow-hidden rounded-2xl bg-navy-950">
-        <video ref={ref} className={clsx("aspect-[4/3] w-full object-cover", mirrored && "-scale-x-100")} muted playsInline />
-        <div className={clsx("pointer-events-none absolute inset-x-8 top-1/2 h-28 -translate-y-1/2 rounded-xl border-2 shadow-[0_0_0_9999px_rgb(6_20_35/0.45)] transition-colors",
-          fresh ? "border-emerald-400" : "border-gold-300")}>
-          {ready && !fresh && <div className="absolute inset-x-3 top-1/2 h-0.5 -translate-y-1/2 animate-pulse rounded bg-coral-500/80" />}
-        </div>
-        {!ready && !err && (
-          <div className="absolute inset-0 grid place-items-center text-sm font-semibold text-white/90">
-            <span className="flex items-center gap-2 rounded-full bg-navy-950/70 px-4 py-2"><span className="size-2 animate-ping rounded-full bg-gold-300" /> Starting camera…</span>
-          </div>
-        )}
-        {fresh && (
-          <div className="absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-emerald-500 px-4 py-1.5 text-sm font-bold text-white shadow-lg">
-            <CheckCircle2 className="mr-1 inline size-4" /> {last!.code}
-          </div>
-        )}
-        {cams.length > 1 && (
-          <button onClick={nextCam} className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-navy-950/70 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-950">
-            <SwitchCamera className="size-4" /> Switch camera
-          </button>
-        )}
-      </div>
-      {err ? (
-        <p className="mt-3 rounded-xl bg-coral-50 px-3 py-2.5 text-sm font-medium text-coral-700">{err}</p>
-      ) : (
-        <p className="mt-3 text-xs text-navy-400">
-          Laptop webcam tips: use a bright room, hold the item still, and tilt it slightly if the light shines on the barcode.
-          If it won't read, move it a little further away, because webcams can't focus up close. The camera stays open, so show the next item.
-        </p>
-      )}
-      <Button className="mt-4 w-full" variant="outline" onClick={onClose}>Done</Button>
     </Modal>
   );
 }

@@ -11,6 +11,7 @@
 import { createShop, type Env } from "./create-shop";
 import { deleteShop, resetPassword } from "./shop-admin";
 import { json } from "./security";
+import { aiRead } from "./ai";
 
 const isLocal = (h: string) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(h);
 
@@ -35,6 +36,11 @@ export default {
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, { allow: "POST" });
       try { return await handler(request, env); }
       catch { return json({ error: "Server error. Try again." }, 500); }
+    }
+    if (url.pathname === "/api/ai/read") {
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, { allow: "POST" });
+      try { return await aiRead(request, env); }
+      catch { return json({ error: "Couldn't read the photo. Try again, or type the name.", code: "ai" }, 500); }
     }
     if (url.pathname === "/api/health") return json({ ok: true, app: "TaadiPOS" });
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);

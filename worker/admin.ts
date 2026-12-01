@@ -1,7 +1,7 @@
 /** Shared helpers for /api/admin/* endpoints (platform admin only). */
 import { json, rateLimited, sameOrigin } from "./security";
 
-export interface Env { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string; ASSETS: Fetcher }
+export interface Env { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string; ASSETS: Fetcher; /** Workers AI (camera photo reader) */ AI?: Ai }
 
 export interface AdminCtx {
   base: string;

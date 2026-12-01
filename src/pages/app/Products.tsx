@@ -2,11 +2,14 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import { Link } from "react-router-dom";
-import { AlertTriangle, Boxes, PackagePlus, Pencil, Plus, ScanLine, Search, Tags, Download, Wallet } from "lucide-react";
+import { AlertTriangle, Boxes, Camera, ScanBarcode, PackagePlus, Pencil, Plus, ScanLine, Search, Tags, Download, Wallet } from "lucide-react";
 import { db, type Product } from "../../db/db";
 import { adjustStock, saveCategory, saveProduct } from "../../db/actions";
 import { useSession } from "../../lib/session";
 import { allowed } from "../../lib/perms";
+import { makeEan13 } from "../../lib/barcode";
+import { AddByCamera, NameCameraModal } from "../../components/AddByCamera";
+import { CameraModal } from "../../components/CameraScanModal";
 import { useApproval } from "../../components/OwnerApproval";
 import { cedi, fmtDateTime } from "../../lib/format";
 import { Badge, Button, Empty, Field, Modal, PageHeader, Stat, useToast } from "../../components/ui";
@@ -24,6 +27,7 @@ export default function Products() {
   const [edit, setEdit] = useState<Product | "new" | null>(null);
   const [restock, setRestock] = useState<Product | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
+  const [camAdd, setCamAdd] = useState(false);
 
   const rows = products.filter((p) =>
     (filter === "all" || (filter === "low" ? p.stock > 0 && p.stock <= p.low_stock : filter === "out" ? p.stock <= 0 : p.category_id === filter)) &&
@@ -50,6 +54,7 @@ export default function Products() {
           <Button variant="outline" onClick={exportCsv}><Download className="size-4" /> Export</Button>
           <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags className="size-4" /> Categories</Button>
           <Link to="/app/owner/receive"><Button variant="gold"><ScanLine className="size-4" /> Receive stock</Button></Link>
+          <Button variant="dark" onClick={() => setCamAdd(true)}><Camera className="size-4" /> Add with camera</Button>
           <Button onClick={() => setEdit("new")}><Plus className="size-4" /> Add product</Button>
         </>} />
 
@@ -75,7 +80,7 @@ export default function Products() {
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
-        {rows.length === 0 ? <Empty icon={<PackagePlus className="size-7" />} title="No products here" text="Add your first product or change the filter." action={<Button onClick={() => setEdit("new")}><Plus className="size-4" /> Add product</Button>} /> : (
+        {rows.length === 0 ? <Empty icon={<PackagePlus className="size-7" />} title="No products here" text="Add your first product or change the filter." action={<div className="flex flex-wrap justify-center gap-2"><Button variant="dark" onClick={() => setCamAdd(true)}><Camera className="size-4" /> Add with camera</Button><Button onClick={() => setEdit("new")}><Plus className="size-4" /> Add product</Button></div>} /> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
               <thead className="bg-navy-50/60 text-left text-xs font-bold uppercase tracking-wider text-navy-400">
@@ -118,6 +123,7 @@ export default function Products() {
       <ProductModal product={edit} onClose={() => setEdit(null)} categories={categories} />
       <RestockModal product={restock} onClose={() => setRestock(null)} />
       <CategoriesModal open={catsOpen} onClose={() => setCatsOpen(false)} />
+      <AddByCamera open={camAdd} onClose={() => setCamAdd(false)} />
     </div>
   );
 }
@@ -137,6 +143,8 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
   const isNew = product === "new";
   const p = product && product !== "new" ? product : null;
   const [form, setForm] = useState<Record<string, string | boolean>>({});
+  const [nameCam, setNameCam] = useState(false);
+  const [codeCam, setCodeCam] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const key = product === null ? "none" : isNew ? `new:${initialBarcode ?? ""}` : p!.id;
@@ -174,10 +182,16 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
     <Modal open={!!product} onClose={onClose} title={isNew ? "Add product" : "Edit product"} subtitle="Tip: click the barcode box and scan the item with your scanner."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save product</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field className="sm:col-span-2" label="Product name" value={String(form.name ?? "")} onChange={f("name")} placeholder="e.g. Milo Tin 400g" autoFocus />
+        <div className="flex items-end gap-2 sm:col-span-2">
+          <Field className="flex-1" label="Product name" value={String(form.name ?? "")} onChange={f("name")} placeholder="e.g. Milo Tin 400g" autoFocus />
+          <Button type="button" variant="soft" className="h-[46px]" onClick={() => setNameCam(true)} title="Read the name with the camera"><Camera className="size-4" /><span className="hidden sm:inline">Read</span></Button>
+        </div>
         <div>
-          <Field label="Barcode" value={String(form.barcode ?? "")} onChange={f("barcode")} placeholder="Scan or type" className="font-mono"
-            onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+          <div className="flex items-end gap-2">
+            <Field className="flex-1" label="Barcode" value={String(form.barcode ?? "")} onChange={f("barcode")} placeholder="Scan or type" 
+              onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+            <Button type="button" variant="soft" className="h-[46px]" onClick={() => setCodeCam(true)} title="Scan the barcode with the camera"><ScanBarcode className="size-4" /></Button>
+          </div>
           {!form.barcode && (
             <button type="button" className="mt-1 text-xs font-semibold text-sea-600 hover:underline"
               onClick={() => setForm({ ...form, barcode: makeEan13() })}>
@@ -211,6 +225,9 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
       {!isNew && !allowed(staff, "edit_products") && <p className="mt-4 rounded-xl bg-gold-50 p-3 text-xs text-gold-700">Changing the price or cost needs the owner's PIN. Every change is written in the activity log.</p>}
       {err && <p className="mt-4 rounded-xl bg-coral-50 p-3 text-sm font-medium text-coral-700">{err}</p>}
       {approval}
+      <NameCameraModal open={nameCam} onClose={() => setNameCam(false)} categories={categories.map((c) => c.name)}
+        onName={(n, r) => setForm((x) => ({ ...x, name: n, ...(r?.barcode && !x.barcode ? { barcode: r.barcode } : {}), ...(r?.category ? { category_id: categories.find((c) => c.name === r.category)?.id ?? x.category_id } : {}) }))} />
+      {codeCam && <CameraModal onClose={() => setCodeCam(false)} onCode={(c) => { setForm((x) => ({ ...x, barcode: c })); setCodeCam(false); }} />}
     </Modal>
   );
 }
@@ -291,11 +308,4 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
       </ul>
     </Modal>
   );
-}
-
-/** Creates a valid in-store EAN-13 (prefix 2…, reserved for shop-internal codes) for loose items. */
-function makeEan13() {
-  const d = ("2" + String(Date.now()).slice(-8) + String(Math.floor(Math.random() * 1000)).padStart(3, "0")).split("").map(Number);
-  const sum = d.reduce((a, n, i) => a + n * (i % 2 ? 3 : 1), 0);
-  return d.join("") + ((10 - (sum % 10)) % 10);
 }

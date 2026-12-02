@@ -46,6 +46,14 @@ export default {
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
 
     // Anything else: the React app (static assets add their headers from public/_headers).
-    return env.ASSETS.fetch(request);
+    const res = await env.ASSETS.fetch(request);
+    if (res.status !== 404 || (request.method !== "GET" && request.method !== "HEAD")) return res;
+    // A missing FILE (e.g. an old program file after an update): a real 404 that is never saved,
+    // so the app can fetch the new version. Never the home page dressed up as that file.
+    if (/\.[a-z0-9]{1,12}$/i.test(url.pathname)) {
+      return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    }
+    // A page link like /app/owner/products: give the app, React Router shows the right page.
+    return env.ASSETS.fetch(new Request(new URL("/", url), request));
   },
 } satisfies ExportedHandler<Env>;

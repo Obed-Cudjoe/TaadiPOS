@@ -14,8 +14,10 @@ export default defineConfig({
     compatibilityDate: "2026-11-01",
     entrypoint: "./worker/index.ts",
     assets: {
-      // React Router handles /app, /app/owner, /admin … in the browser.
-      notFoundHandling: "single-page-application",
+      // A missing FILE answers "404 not found". Page links (/app/owner/products …) are sent to the
+      // React app by worker/index.ts. Before, a missing file got the home page instead, and Chrome kept
+      // that wrong answer as the file for a year: a blank page on that computer after an update.
+      notFoundHandling: "none",
       // Pages + API go through the Worker first (http:// → https:// redirect, API).
       // Built files in /assets are served straight from the edge (fast, no Worker cost).
       runWorkerFirst: ["/*", "!/assets/*"],

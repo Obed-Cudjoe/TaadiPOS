@@ -23,6 +23,9 @@ export function initPWA() {
   // A new version was deployed and an old page file is gone from the server: reload once onto the new version
   // instead of showing a broken page. (Guarded so it can never loop.)
   window.addEventListener("vite:preloadError", (e) => {
+    // First choice: public/boot.js downloads fresh copies of the files (a saved copy may be broken), then reloads
+    const repair = (window as unknown as { __taadiRepair?: () => boolean }).__taadiRepair;
+    if (repair?.()) { e.preventDefault(); return; }
     const last = Number(sessionStorage.getItem("taadi-chunk-reload") || 0);
     if (Date.now() - last < 60_000) return;
     e.preventDefault();

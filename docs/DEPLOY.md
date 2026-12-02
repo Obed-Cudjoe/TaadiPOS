@@ -149,7 +149,9 @@ This opens http://localhost:5173 with the real Worker running in Cloudflare's lo
 | `/api/health` shows `"secrets":false` or "Server not configured" | Redeploy with `--secrets-file secrets.local.env` from the project folder. Check that both keys are spelt correctly in the file. |
 | "New shop" fails with a 404 | `/api/*` isn't reaching the Worker. Check that `runWorkerFirst: ["/api/*"]` is still in `cloudflare.config.ts`. |
 | "This account is not a platform admin" | Run the `insert into platform_admins …` SQL with your exact email. |
-| Page refresh on `/app/...` gives a 404 | `notFoundHandling: "single-page-application"` must stay in `cloudflare.config.ts`. |
+| Page refresh on `/app/...` gives a 404 | The last lines of `worker/index.ts` send page links to the app. Keep them, and keep `runWorkerFirst: ["/*", "!/assets/*"]`. (`notFoundHandling` is `"none"` on purpose: a missing file must say 404, never return the home page.) |
+| Blank page on one computer after an update | Usually fixes itself: TaadiPOS downloads fresh files and reloads, or shows **"TaadiPOS didn't open → Try again"**. If it stays blank, close every TaadiPOS tab and open it again. Still blank? Press **Ctrl + Shift + R**. Don't use "Clear site data" on a till: that signs the till out and deletes sales that haven't synced yet. |
+| Avoid problems during a deploy | Deploy when shops are quiet (early morning or late evening). Open tills switch to the new version by themselves at a safe moment. |
 | Shop login says "not linked to a shop" | That login was made by hand. Create shops with **/admin → New shop**. |
 | Till still says rent is due after you paid | On the till, tap the **sync pill**, or tap "I have paid — check again". |
 | See live server errors | `npx.cmd wrangler tail taadi-pos` (the cf CLI has no log tail yet). |

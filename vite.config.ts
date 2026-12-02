@@ -40,6 +40,9 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         globPatterns: ["**/*.{js,css,html,svg,png,woff2,wasm}"],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        // Give every file a revision, so the offline copy downloads it fresh from TaadiPOS
+        // (cache: "reload") and can never copy a broken file the browser saved earlier.
+        dontCacheBustURLsMatching: /(?!)/,
       },
     }),
   ],

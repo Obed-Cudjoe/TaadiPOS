@@ -11,3 +11,6 @@ dev-dist
 .db-password.txt
 secrets.local.env
 .cloudflare
+
+# test screenshots
+.shot*.png

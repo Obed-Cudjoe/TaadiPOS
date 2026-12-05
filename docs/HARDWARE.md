@@ -86,7 +86,9 @@ Webcam tips:
 - Laptop webcams can't focus very close: if it won't read, move the item **further away**, not closer.
 - Tilt it slightly if a light reflects on shiny packets.
 - **Small barcodes:** hold them in the **middle** of the box. TaadiPOS enlarges and sharpens the middle of the picture, so bars as thin as one pixel can still be read. On phones, tap **2×** (it starts at 2× already) instead of bringing the phone very close, and tap the picture to focus. Dark shop? Tap the **flashlight**.
-- Still won't read? Tap **Barcode too small? Read the numbers instead** and take a photo of the numbers under the bars (needs internet), or type them. A wrong number is refused automatically (the last digit is a check).
+- **Round tins and bottles** (Milo, tomato paste, sardines, drinks, cream tubes): the barcode bends away at the sides. TaadiPOS "unrolls" the curve in the picture, so most curved barcodes now read. For the best result, **turn the tin so the middle of the barcode faces the camera**, and hold it a little further back (a hand's length) instead of very close. Very close makes the curve worse. Phones: tap 2× to zoom from further away.
+- If nothing reads for about 10 seconds, a yellow **Not reading?** box appears with these tips and one big button: **Still not? Read the numbers instead**.
+- Still won't read? Tap **Barcode too small or bent? Read the numbers instead** and take a photo of the numbers under the bars (needs internet), or type them. A wrong number is refused automatically (the last digit is a check).
 - The camera stays open, so you can show item after item. Holding the same item still won't add it twice; take it away and show it again to add another.
 - If the laptop has two cameras (built-in + USB), use the **Switch camera** button; TaadiPOS remembers your choice.
 - It works offline too: the barcode reader is saved on the device after the first use.

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { curvedLook, toGrey, toRGBA } from "./curved";
 
 /**
  * AliExpress USB / Bluetooth / 2.4G barcode scanners act like a keyboard ("HID mode"):
@@ -69,7 +70,7 @@ export function validBarcode(code: string): boolean {
  *  width    resize that part toward this many pixels wide (never more than maxUp ×)
  *  sharpen  0 = as is, 1–3 = how strongly to sharpen
  */
-interface Pass { w: number; h: number; width: number; maxUp: number; sharpen: number; mirror?: boolean }
+interface Pass { w: number; h: number; width: number; maxUp: number; sharpen: number; mirror?: boolean; curve?: { deg: number; lying: boolean } }
 const PASSES: Pass[] = [
   { w: 1, h: 1, width: 1280, maxUp: 1, sharpen: 0 },          // whole picture: normal barcodes, fast
   { w: 0.3, h: 0.22, width: 1152, maxUp: 3, sharpen: 3 },      // centre spot, 2× + sharpened: tiny barcodes
@@ -78,7 +79,14 @@ const PASSES: Pass[] = [
   { w: 1, h: 1, width: 1280, maxUp: 1, sharpen: 0, mirror: true }, // some webcams send a mirror image
   { w: 0.46, h: 0.34, width: 1320, maxUp: 2.5, sharpen: 3 },   // middle, 1.5× + sharpened
   { w: 0.3, h: 0.22, width: 1728, maxUp: 4, sharpen: 4 },      // centre spot, 3× + sharpened hard
+  // Round tins and bottles: "unroll" the curved barcode (see curved.ts). Standing up, then lying down.
+  { w: 0.8, h: 0.5, width: 0, maxUp: 1, sharpen: 2, curve: { deg: 50, lying: false } },
+  { w: 0.5, h: 0.9, width: 0, maxUp: 1, sharpen: 2, curve: { deg: 50, lying: true } },
+  { w: 0.8, h: 0.5, width: 0, maxUp: 1, sharpen: 2, curve: { deg: 65, lying: false } },
+  { w: 0.5, h: 0.9, width: 0, maxUp: 1, sharpen: 2, curve: { deg: 65, lying: true } },
 ];
+// Mix the round-tin looks in between the others, so neither kind waits long for its turn
+const ORDER = [0, 1, 7, 2, 3, 8, 4, 5, 9, 6, 10];
 
 /** Grey + unsharp mask (Gaussian blur, radius 3). Makes soft, thin bars crisp again. In place. */
 function sharpenGrey(d: Uint8ClampedArray, w: number, h: number, amount: number) {
@@ -117,6 +125,17 @@ function drawPass(video: HTMLVideoElement, pass: Pass, canvas: HTMLCanvasElement
   if (!vw || !vh) return false;
   const sw = Math.round(vw * pass.w), sh = Math.round(vh * pass.h);
   const sx = Math.round((vw - sw) / 2), sy = Math.round((vh - sh) / 2);
+  if (pass.curve) {
+    // Round tin: take the middle of the picture pixel for pixel, unroll it, sharpen it
+    if (canvas.width !== sw || canvas.height !== sh) { canvas.width = sw; canvas.height = sh; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+    const u = curvedLook(toGrey(ctx.getImageData(0, 0, sw, sh).data, sw, sh), pass.curve.deg, pass.curve.lying);
+    if (!u) return false; // nothing barcode-like in the middle
+    canvas.width = u.w; canvas.height = u.h;
+    ctx.putImageData(new ImageData(toRGBA(u), u.w, u.h), 0, 0);
+    return true;
+  }
   let scale = Math.min(pass.maxUp, pass.width / sw);
   if (Math.abs(scale - 1) < 0.15) scale = 1; // resizing by a tiny amount only blurs: keep pixels 1:1
   const w = Math.round(sw * scale), h = Math.round(sh * scale);
@@ -267,7 +286,7 @@ export async function startCameraScan(
       if (stopped) return;
       if (!opts.paused?.()) {
         try {
-          const i = n++ % PASSES.length;
+          const i = ORDER[n++ % ORDER.length]!;
           const pass = PASSES[i]!;
           let c = await detect(video, pass);
           const now = Date.now();

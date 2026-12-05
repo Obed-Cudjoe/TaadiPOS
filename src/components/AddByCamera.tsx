@@ -11,7 +11,7 @@ import { canListen, listen, setVoiceOn, speak, tidySpokenName, voiceOn } from ".
 import { makeEan13 } from "../lib/barcode";
 import { beep } from "../lib/sound";
 import { CameraFrame, useCamera, type Camera } from "./CameraView";
-import { ReadDigits } from "./CameraScanModal";
+import { ReadDigits, SlowScanHelp, useSlowScan } from "./CameraScanModal";
 import { Button, Modal, useToast } from "./ui";
 
 /**
@@ -175,6 +175,8 @@ function CamSteps({ step, name, seenBarcode, categories, onName, onBarcode, onBa
     setTimeout(() => onBarcode(code), 900);
   };
   const cam = useCamera({ onCode: step === "barcode" && !found ? (c) => void accept(c) : undefined, paused: step !== "barcode" || !!found || digits });
+  const slow = useSlowScan(step === "barcode" && cam.ready && !cam.err && !found && !digits, found);
+  useEffect(() => { if (slow) speak("Not reading? If it is a round tin or bottle, turn the barcode to face the camera."); }, [slow]);
   useEffect(() => {
     handled.current = false; setFound(null); setDigits(false);
     if (step === "barcode") speak("Now show me the barcode. The black lines.");
@@ -197,12 +199,13 @@ function CamSteps({ step, name, seenBarcode, categories, onName, onBarcode, onBa
           </div>
         )}
       </CameraFrame>
+      {slow && <SlowScanHelp onNumbers={() => setDigits(true)} />}
       {found?.dup && <Button className="mt-3 w-full" variant="outline" onClick={() => { setFound(null); handled.current = false; }}><RotateCcw className="size-4" /> Scan again</Button>}
       {seenBarcode && !found && (
         <Button className="mt-3 w-full" variant="soft" onClick={() => void accept(seenBarcode)}><Check className="size-4" /> Use barcode {seenBarcode} (seen on the photo)</Button>
       )}
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <Button variant="outline" onClick={() => setDigits(true)}><Hash className="size-4" /> Too small? Read the numbers</Button>
+        <Button variant="outline" onClick={() => setDigits(true)}><Hash className="size-4" /> Small or bent? Read the numbers</Button>
         <Button variant="outline" onClick={() => { speak("Okay. I made a barcode you can print."); onBarcode(makeEan13()); }}>No barcode on it</Button>
       </div>
       <button type="button" onClick={onBack} className="mt-3 flex items-center gap-1 text-sm font-semibold text-sea-700 hover:underline"><ArrowLeft className="size-4" /> Back to the name</button>

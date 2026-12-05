@@ -33,7 +33,9 @@ export function LoginScreen() {
 
   const login = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErr(""); setBusy("login");
+    setErr("");
+    if (!navigator.onLine) { setErr("No internet. Signing in needs data or Wi-Fi (only the first time on a phone). Connect and try again."); return; }
+    setBusy("login");
     try { await signIn(email, pw); toast("Welcome! Your shop data is downloaded."); }
     catch (x) { setErr((x as Error).message); }
     finally { setBusy(""); }

@@ -3,7 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { clearLocalShopData, db, getMeta, setMeta, type Role, type Shop, type Staff } from "../db/db";
 import { seedDemo } from "../db/seed";
 import { startSyncLoop, syncNow } from "../db/sync";
-import { supabase } from "./supabase";
+import { forgetSavedLogin, isNetworkAuthError, savedLogin, supabase } from "./supabase";
 import { hashPin, isLegacyHash, pinFailed, pinOk, pinWaitSeconds, verifyPin } from "./pin";
 import { trustedNow } from "./clock";
 import { upgradeStaffPin } from "../db/actions";
@@ -94,23 +94,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     (async () => {
       const m = await getMeta<Mode>("mode", "none");
-      if (m === "cloud" && supabase) {
-        const { data } = await supabase.auth.getSession(); // works offline (stored on device)
-        if (data.session) {
-          setEmail(data.session.user.email ?? null); setMode("cloud"); startSyncLoop();
-          setPwState(await getMeta<PwState>("pwState", "ok"));
-          void checkAccount(false);
-        } else {
-          // The saved login was cancelled (signed out from another device / password reset) while the app was closed.
-          // Keep local data + unsent sales; signing in again to the same shop uploads them.
-          await setMeta("mode", "none");
-          if ((await db.shop.count()) > 0) setSignedOutRemotely(true);
-          setMode("none");
-        }
-      } else if (m === "demo" && (await db.shop.count()) > 0) setMode("demo");
+      const hasShop = (await db.shop.count()) > 0;
+      const saved = supabase ? savedLogin() : null;
+      // Open straight from what is saved on this phone, with NO internet needed and no waiting.
+      // (Before, an offline phone whose 1-hour online pass had run out waited ~30 s and then wrongly showed
+      //  "This device was signed out". m === "none" + a saved login + shop data = a phone hit by that bug:
+      //  it is repaired here, with no password needed.)
+      if (supabase && saved && hasShop && (m === "cloud" || m === "none")) {
+        if (m !== "cloud") await setMeta("mode", "cloud");
+        setEmail(saved.email); setMode("cloud"); startSyncLoop();
+        setPwState(await getMeta<PwState>("pwState", "ok"));
+        setReady(true);
+        // In the background: renew the online pass when there is internet. A login that was really cancelled
+        // (password changed / signed out from another device) is removed by Supabase → SIGNED_OUT below.
+        void (async () => {
+          const { data, error } = await supabase.auth.getSession();
+          if (data.session) { setEmail(data.session.user.email ?? saved.email); void checkAccount(false); }
+          else if (!error) await remoteSignedOut(); // the saved login vanished meanwhile
+          // No internet (isNetworkAuthError): keep going; the pass is renewed when the internet is back.
+          // A dead login (password changed / signed out elsewhere): Supabase removes it → SIGNED_OUT → login screen.
+          else if (isNetworkAuthError(error)) setTimeout(() => void syncNow(), 0);
+        })();
+        return;
+      }
+      if (m === "cloud") {
+        // No saved login any more: it was cancelled (signed out from another device / password reset) while
+        // the app was closed. Keep local data + unsent sales; signing in again to the same shop uploads them.
+        await setMeta("mode", "none");
+        if (hasShop) setSignedOutRemotely(true);
+        setMode("none");
+      } else if (m === "demo" && hasShop) setMode("demo");
       else setMode("none");
       setReady(true);
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkAccount]);
 
   // Re-check every 15 minutes (cheap) so a reset done by TaadiPOS reaches tills that stay open all day.
@@ -122,22 +139,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Signed out from ANOTHER device ("Sign out all other devices") → back to the login screen.
   // Local data and unsent sales are KEPT; signing in again to the same shop uploads them.
+  const remoteSignedOut = useCallback(async () => {
+    if ((await getMeta<Mode>("mode", "none")) !== "cloud") return;
+    await setMeta("mode", "none");
+    sessionStorage.removeItem("taadi-staff");
+    setStaffId(null);
+    setSignedOutRemotely(true);
+    setMode("none");
+  }, []);
   useEffect(() => {
     if (!supabase) return;
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_OUT") return;
       if (mineSignOut.current) { mineSignOut.current = false; return; }
-      void (async () => {
-        if ((await getMeta<Mode>("mode", "none")) !== "cloud") return;
-        await setMeta("mode", "none");
-        sessionStorage.removeItem("taadi-staff");
-        setStaffId(null);
-        setSignedOutRemotely(true);
-        setMode("none");
-      })();
+      void remoteSignedOut();
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [remoteSignedOut]);
 
   const startDemo = useCallback(async () => {
     await clearLocalShopData();
@@ -176,7 +194,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const pending = await db.outbox.count();
     if (pending > 0 && !confirm(`${pending} change(s) have not uploaded yet. Signing out now will LOSE them. Continue?`)) return;
-    if (supabase) { mineSignOut.current = true; await supabase.auth.signOut(); }
+    if (supabase) {
+      mineSignOut.current = true;
+      // Online this also ends the login on the server. Offline it can't, so never wait long for it,
+      // and always forget the login on this device.
+      await Promise.race([supabase.auth.signOut().catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+      forgetSavedLogin();
+    }
     await clearLocalShopData();
     await setMeta("pwState", "ok");
     setPwState("ok");

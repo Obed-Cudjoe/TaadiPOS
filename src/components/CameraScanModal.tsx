@@ -7,6 +7,38 @@ import { beep } from "../lib/sound";
 import { CameraFrame, useCamera, type Camera as CameraCtl } from "./CameraView";
 import { Button, Modal } from "./ui";
 
+/**
+ * Shown when the camera has been looking for a while without reading anything — usually a round tin or
+ * bottle (the barcode bends away at the sides), a shine on the plastic, or a tiny barcode.
+ * `active` = the camera is open and looking; `resetKey` changes every time something is read.
+ */
+export function useSlowScan(active: boolean, resetKey: unknown, after = 9000) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!active) return;
+    const t = setTimeout(() => setSlow(true), after);
+    return () => clearTimeout(t);
+  }, [active, resetKey, after]);
+  return slow;
+}
+
+export function SlowScanHelp({ onNumbers }: { onNumbers: () => void }) {
+  return (
+    <div role="status" className="mt-3 rounded-2xl border-2 border-gold-400 bg-gold-50 p-3 text-sm text-navy-800">
+      <div className="font-display text-base font-extrabold text-navy-900">Not reading?</div>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5">
+        <li><b>Round tin or bottle?</b> Turn it so the barcode faces the camera straight, not bending away.</li>
+        <li>Hold it a little <b>further back</b> (a hand's length). Phones: tap 2× to zoom.</li>
+        <li>Shiny? Tilt it a little so no light shines on the lines.</li>
+      </ul>
+      <button type="button" onClick={onNumbers} className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-navy-900 px-3 py-2.5 font-bold text-white hover:bg-navy-800">
+        <Hash className="size-4" /> Still not? Read the numbers instead
+      </button>
+    </div>
+  );
+}
+
 /** Camera barcode scanner window (till, receive stock, product form). */
 export function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: (c: string) => void }) {
   const [last, setLast] = useState<{ code: string; at: number } | null>(null);
@@ -15,6 +47,7 @@ export function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: 
   useEffect(() => { if (!last) return; const t = setTimeout(() => rerender((n) => n + 1), 1600); return () => clearTimeout(t); }, [last]);
   const fresh = !!last && Date.now() - last.at < 1500;
   const [digitsOpen, setDigitsOpen] = useState(false);
+  const slow = useSlowScan(cam.ready && !cam.err && !digitsOpen, last?.at);
 
   return (
     <Modal open onClose={onClose} title="Scan with camera" subtitle="Hold the barcode inside the gold box. Small barcode? Tap 2× or bring it closer to the middle.">
@@ -31,11 +64,14 @@ export function CameraModal({ onClose, onCode }: { onClose: () => void; onCode: 
       )}
       {!digitsOpen && !cam.err && (
         <>
+          {slow && <SlowScanHelp onNumbers={() => setDigitsOpen(true)} />}
+          {!slow && <>
           <p className="mt-3 text-xs text-navy-400">
             Tips: bright light, hold still, tilt a little if light shines on it. Webcams can't focus very close, so for tiny barcodes hold the item
-            about 20 cm away in the middle box. Tap the picture to focus a phone camera. The camera stays open for the next item.
+            about 20 cm away in the middle box. Round tin or bottle: turn the barcode to face you. Tap the picture to focus a phone camera. The camera stays open for the next item.
           </p>
-          <Button className="mt-3 w-full" variant="soft" onClick={() => setDigitsOpen(true)}><Hash className="size-4" /> Barcode too small? Read the numbers instead</Button>
+          <Button className="mt-3 w-full" variant="soft" onClick={() => setDigitsOpen(true)}><Hash className="size-4" /> Barcode too small or bent? Read the numbers instead</Button>
+          </>}
         </>
       )}
       <Button className="mt-2 w-full" variant="outline" onClick={onClose}>Done</Button>

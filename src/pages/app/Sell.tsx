@@ -18,8 +18,9 @@ import { buildSaleReceipt } from "../../hardware/receipt";
 import { Button, Modal, Segmented, useToast } from "../../components/ui";
 import { useApproval } from "../../components/OwnerApproval";
 import { allowed, discountMax } from "../../lib/perms";
+import { QtyPrompt, getAskQty, looseUnit, type AskQty } from "../../components/QtyPrompt";
 
-interface HeldCart { id: string; at: string; lines: { productId: string; qty: number; price: number; okBy?: string | null }[]; label: string }
+interface HeldCart { id: string; at: string; lines: { productId: string; qty: number; price: number; okBy?: string | null }[]; label: string; discount?: number; discountOkBy?: string | null }
 
 export default function Sell() {
   const { shop, staff } = useSession();
@@ -43,10 +44,16 @@ export default function Sell() {
   const [discOpen, setDiscOpen] = useState(false);
   const [camOpen, setCamOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
+  // "How many?" after a scan: the product, how many were in the sale before, how many this scan adds
+  const [ask, setAsk] = useState<{ product: Product; base: number; qty: number } | null>(null);
+  const [askMode, setAskMode] = useState<AskQty>("scan");
+  useEffect(() => { void getAskQty().then(setAskMode); }, []);
   const searchRef = useRef<HTMLInputElement>(null);
   const kicked = useRef(new Set<string>());
 
   useEffect(() => localStorage.setItem("taadi-held", JSON.stringify(held)), [held]);
+  // Cart emptied item by item → the discount must not carry over to the next customer
+  useEffect(() => { if (lines.length === 0) { setDiscount(0); setDiscountOkBy(null); } }, [lines.length]);
 
   const subtotal = r2(lines.reduce((s, l) => s + l.qty * l.price, 0));
   const total = Math.max(0, r2(subtotal - discount));
@@ -60,7 +67,13 @@ export default function Sell() {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [products, query, cat]);
 
-  const add = useCallback((p: Product, qty = 1) => {
+  const add = useCallback((p: Product, qty = 1, prompt = false) => {
+    const before = lines.find((l) => l.product.id === p.id)?.qty ?? 0;
+    if (prompt) {
+      setAsk({ product: p, base: before, qty });
+      // take the cursor out of the search box, so typed numbers go to "How many?" and the next scan still works
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    }
     setLines((ls) => {
       const i = ls.findIndex((l) => l.product.id === p.id);
       if (i >= 0) { const c = [...ls]; c[i] = { ...c[i]!, qty: r2(c[i]!.qty + qty) }; return c; }
@@ -68,36 +81,39 @@ export default function Sell() {
     });
     setFlash(p.id);
     setTimeout(() => setFlash(null), 350);
-    const inCart = lines.find((l) => l.product.id === p.id)?.qty ?? 0;
-    if (p.stock - inCart <= 0) toast(`${p.name}: system shows no stock left. Restock in Products.`, "info");
+    if (!prompt && p.stock - before <= 0) toast(`${p.name}: system shows no stock left. Restock in Products.`, "info");
   }, [lines, toast]);
 
   const onCode = useCallback((code: string) => {
+    // A new scan while "How many?" is open saves that item as it is, then adds the new one
+    setAsk(null);
     const p = products.find((x) => x.barcode === code.trim());
-    if (p) { beep("ok"); add(p); }
+    if (p) { beep("ok"); add(p, 1, askMode !== "off"); }
     else { beep("error"); toast(`Barcode ${code} not found. Add it in Products.`, "error"); }
-  }, [products, add, toast]);
+  }, [products, add, toast, askMode]);
   useBarcodeScanner(onCode, !payOpen && !done && !camOpen);
 
   // Keyboard shortcuts: F2 search · F9 charge · Esc clear search
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
-      if (e.key === "F9" && lines.length && !payOpen && !done) { e.preventDefault(); setPayOpen(true); }
+      if (e.key === "F9" && lines.length && !payOpen && !done) { e.preventDefault(); setAsk(null); setPayOpen(true); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [lines.length, payOpen, done]);
 
   const setQty = (id: string, qty: number) =>
-    setLines((ls) => (qty <= 0 ? ls.filter((l) => l.product.id !== id) : ls.map((l) => (l.product.id === id ? { ...l, qty: r2(qty) } : l))));
+    setLines((ls) => (qty <= 0 || !Number.isFinite(qty) ? ls.filter((l) => l.product.id !== id)
+      : ls.map((l) => (l.product.id === id ? { ...l, qty: looseUnit(l.product.unit) ? r2(qty) : Math.max(1, Math.round(qty)) } : l))));
 
   const clear = () => { setLines([]); setDiscount(0); setDiscountOkBy(null); };
 
   const hold = () => {
     if (!lines.length) return;
     const label = `Customer ${held.length + 1}`;
-    setHeld((h) => [...h, { id: crypto.randomUUID(), at: new Date().toISOString(), label, lines: lines.map((l) => ({ productId: l.product.id, qty: l.qty, price: l.price, okBy: l.price_ok_by ?? null })) }]);
+    setHeld((h) => [...h, { id: crypto.randomUUID(), at: new Date().toISOString(), label, discount, discountOkBy, lines: lines.map((l) => ({ productId: l.product.id, qty: l.qty, price: l.price, okBy: l.price_ok_by ?? null })) }]);
+    setAsk(null);
     clear();
     toast(`Sale held as "${label}". Serve the next customer.`);
   };
@@ -105,12 +121,18 @@ export default function Sell() {
     const restored = h.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: l.price, price_ok_by: l.okBy ?? null })).filter((l) => l.product);
     if (lines.length) hold();
     setLines(restored);
+    // the discount comes back with the sale (after the cart is filled, so it isn't reset as "empty")
+    setTimeout(() => { setDiscount(Math.min(h.discount ?? 0, r2(restored.reduce((a, l) => a + l.qty * l.price, 0)))); setDiscountOkBy(h.discountOkBy ?? null); }, 0);
     setHeld((x) => x.filter((y) => y.id !== h.id));
     setHeldOpen(false);
+    const gone = h.lines.length - restored.length;
+    if (gone > 0) toast(`${gone} item(s) in this held sale were deleted from Products and left out.`, "info");
   };
 
   const finish = async (method: PaymentMethod, paid: number) => {
     if (!shop || !staff) return;
+    const free = lines.find((l) => !(l.price > 0));
+    if (free) { toast(`${free.product.name} has no price (GH₵0). Set the price first.`, "error"); setPayOpen(false); return; }
     // The basket may have shrunk after the discount was given, making it a bigger % than allowed → check again
     let okBy = discountOkBy;
     const pctNow = subtotal > 0 ? (discount / subtotal) * 100 : 0;
@@ -145,7 +167,7 @@ export default function Sell() {
       canEditPrice={allowed(staff, "price")} setQty={setQty}
       setPrice={(id, price) => setLines((ls) => ls.map((l) => (l.product.id === id ? { ...l, price } : l)))}
       onAskPrice={(l) => setPriceFor(l)}
-      onClear={clear} onHold={hold} onDiscount={() => setDiscOpen(true)} onCharge={() => setPayOpen(true)}
+      onClear={clear} onHold={hold} onDiscount={() => setDiscOpen(true)} onCharge={() => { setAsk(null); setPayOpen(true); }}
       onClose={() => setCartOpen(false)}
     />
   );
@@ -163,8 +185,8 @@ export default function Sell() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     const exact = products.find((p) => p.barcode && p.barcode === query.trim());
-                    if (exact) { beep("ok"); add(exact); setQuery(""); }
-                    else if (filtered.length === 1) { add(filtered[0]!); setQuery(""); }
+                    if (exact) { setAsk(null); beep("ok"); add(exact, 1, askMode !== "off"); setQuery(""); }
+                    else if (filtered.length === 1) { setAsk(null); add(filtered[0]!, 1, askMode === "always"); setQuery(""); }
                     else if (/^\d{6,}$/.test(query.trim())) { beep("error"); toast(`Barcode ${query} not found`, "error"); setQuery(""); }
                   }
                   if (e.key === "Escape") setQuery("");
@@ -210,7 +232,7 @@ export default function Sell() {
                 const out = p.stock <= 0;
                 const low = !out && p.stock <= p.low_stock;
                 return (
-                  <button key={p.id} onClick={() => add(p)}
+                  <button key={p.id} onClick={() => add(p, 1, askMode === "always")}
                     className={clsx("group relative flex flex-col overflow-hidden rounded-2xl border bg-white p-3.5 text-left shadow-[var(--shadow-soft)] transition hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)] active:scale-[0.97]",
                       inCart ? "border-sea-300 ring-2 ring-sea-200" : "border-navy-100/70", flash === p.id && "animate-pop")}>
                     <span className="absolute inset-x-0 top-0 h-1" style={{ background: c?.color ?? "#94a3b8" }} />
@@ -293,6 +315,12 @@ export default function Sell() {
         </div>
       </Modal>
       {camOpen && <CameraModal onClose={() => setCamOpen(false)} onCode={onCode} />}
+      {ask && (
+        <QtyPrompt product={ask.product} base={ask.base} qty={ask.qty}
+          onQty={(q) => { setAsk((a) => (a ? { ...a, qty: q } : a)); setQty(ask.product.id, ask.base + q); }}
+          onDone={() => { setAsk(null); if (!camOpen) setTimeout(() => searchRef.current?.focus(), 50); }}
+          onRemove={() => { setQty(ask.product.id, ask.base); setAsk(null); }} />
+      )}
     </div>
   );
 }
@@ -357,8 +385,7 @@ function CartPanel(props: {
                 </div>
                 <div className="mt-1.5 flex items-center gap-1.5">
                   <button onClick={() => props.setQty(l.product.id, l.qty - 1)} className="grid size-8 place-items-center rounded-lg bg-navy-50 text-navy-600 hover:bg-navy-100"><Minus className="size-4" /></button>
-                  <input type="number" value={l.qty} min={0} step={1} onChange={(e) => props.setQty(l.product.id, Number(e.target.value))}
-                    className="h-8 w-14 rounded-lg border border-navy-100 text-center text-sm font-bold tabular focus:border-sea-300 focus:outline-none" />
+                  <QtyBox qty={l.qty} loose={looseUnit(l.product.unit)} onSet={(q) => props.setQty(l.product.id, q)} />
                   <button onClick={() => props.setQty(l.product.id, l.qty + 1)} className="grid size-8 place-items-center rounded-lg bg-navy-50 text-navy-600 hover:bg-navy-100"><Plus className="size-4" /></button>
                   <button onClick={() => props.setQty(l.product.id, 0)} className="ml-auto rounded-lg p-1.5 text-navy-300 opacity-0 transition hover:bg-coral-50 hover:text-coral-600 group-hover:opacity-100"><Trash2 className="size-4" /></button>
                 </div>
@@ -379,11 +406,36 @@ function CartPanel(props: {
           <span className="text-sm font-semibold text-navy-500">Total</span>
           <span className="font-display text-[34px] font-extrabold leading-none tabular text-navy-900">{cedi(total)}</span>
         </div>
-        <Button size="lg" className="mt-4 w-full" disabled={!lines.length} onClick={props.onCharge}>
+        {lines.some((l) => !(l.price > 0)) && (
+          <p className="mt-3 rounded-xl bg-coral-50 p-2.5 text-center text-xs font-semibold text-coral-600">{lines.find((l) => !(l.price > 0))!.product.name} has no price. Set its price to charge.</p>
+        )}
+        <Button size="lg" className="mt-4 w-full" disabled={!lines.length || lines.some((l) => !(l.price > 0))} onClick={props.onCharge}>
           <CircleDollarSign className="size-6" /> Charge {cedi(total)} <kbd className="ml-1 rounded bg-white/20 px-1.5 text-xs">F9</kbd>
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Quantity box in the cart. Typing goes into a draft and is applied when you finish (Enter or tap away),
+ * so clearing the box to type a new number no longer deletes the item. Empty or 0 → back to the old number
+ * (use the bin to remove an item).
+ */
+function QtyBox({ qty, loose, onSet }: { qty: number; loose: boolean; onSet: (q: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const apply = () => {
+    if (draft === null) return;
+    const n = Number(draft);
+    if (draft.trim() && n > 0) onSet(Math.min(9999, n));
+    setDraft(null);
+  };
+  return (
+    <input aria-label="Quantity" inputMode={loose ? "decimal" : "numeric"} value={draft ?? String(qty)}
+      onFocus={(e) => { setDraft(String(qty)); e.target.select(); }}
+      onChange={(e) => setDraft(e.target.value.replace(loose ? /[^\d.]/g : /\D/g, "").slice(0, 6))}
+      onBlur={apply} onKeyDown={(e) => { if (e.key === "Enter") { apply(); (e.target as HTMLInputElement).blur(); } if (e.key === "Escape") { setDraft(null); (e.target as HTMLInputElement).blur(); } }}
+      className="h-8 w-14 rounded-lg border border-navy-100 text-center text-sm font-bold tabular focus:border-sea-300 focus:outline-none" />
   );
 }
 
@@ -407,8 +459,16 @@ function PaymentModal({ open, total, onClose, onPay }:
     return [...s].sort((a, b) => a - b).slice(0, 5);
   }, [total]);
 
+  // A typing slip (an extra 0: GH₵500 for a GH₵50 sale) would show a big wrong change. Ask once to check.
+  const bigChange = method === "cash" && total > 0 && change >= 100 && paid >= total * 5;
+  const [checked, setChecked] = useState(false);
+  useEffect(() => setChecked(false), [amount, method]);
   const canPay = method === "cash" ? paid >= total : true;
-  const pay = async () => { if (!canPay || busy) return; setBusy(true); try { await onPay(method, method === "cash" ? paid : total); } finally { setBusy(false); } };
+  const pay = async () => {
+    if (!canPay || busy) return;
+    if (bigChange && !checked) { setChecked(true); return; }
+    setBusy(true); try { await onPay(method, method === "cash" ? paid : total); } finally { setBusy(false); }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -477,9 +537,14 @@ function PaymentModal({ open, total, onClose, onPay }:
         </div>
       )}
 
+      {bigChange && checked && (
+        <p role="alert" className="mt-5 rounded-2xl bg-gold-50 p-3 text-center text-sm font-semibold text-gold-800 ring-1 ring-gold-300">
+          Check the amount: the customer gave <b>{cedi(paid)}</b> for {cedi(total)}? Change will be <b>{cedi(change)}</b>. Tap again to confirm.
+        </p>
+      )}
       <Button size="lg" className="mt-6 w-full" disabled={!canPay} loading={busy} onClick={pay}>
         <CheckCircle2 className="size-6" />
-        {method === "cash" ? (paid >= total ? `Complete · change ${cedi(Math.max(0, change))}` : "Enter cash received") : "MoMo received · Complete"}
+        {method === "cash" ? (paid >= total ? (bigChange && checked ? `Yes, give change ${cedi(change)}` : `Complete · change ${cedi(Math.max(0, change))}`) : "Enter cash received") : "MoMo received · Complete"}
       </Button>
     </Modal>
   );

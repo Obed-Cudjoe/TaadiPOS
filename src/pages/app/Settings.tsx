@@ -16,6 +16,7 @@ import { OWNER_NAME, OWNER_PHONE, PLANS } from "../../lib/config";
 import { supabase } from "../../lib/supabase";
 import { connectPrinter, connectedName, defaultPrinterSettings, disconnectPrinter, getPrinterSettings, onPrinterChange, openCashDrawer, printTestPage, savePrinterSettings, support, type PrinterKind, type PrinterSettings } from "../../hardware/printer";
 import { useBarcodeScanner } from "../../hardware/scanner";
+import { getAskQty, saveAskQty, type AskQty } from "../../components/QtyPrompt";
 import { Badge, Button, Field, Modal, PageHeader, Toggle, useToast } from "../../components/ui";
 
 type Tab = "shop" | "printer" | "plan" | "privacy" | "device";
@@ -97,7 +98,8 @@ export function PrinterTab() {
   const [connected, setConnected] = useState(connectedName());
   const [busy, setBusy] = useState(false);
   const [lastScan, setLastScan] = useState<string | null>(null);
-  useEffect(() => { void getPrinterSettings().then(setS); return onPrinterChange(setConnected); }, []);
+  const [askQty, setAskQty] = useState<AskQty>("scan");
+  useEffect(() => { void getPrinterSettings().then(setS); void getAskQty().then(setAskQty); return onPrinterChange(setConnected); }, []);
   useBarcodeScanner((c) => setLastScan(c));
   const update = async (patch: Partial<PrinterSettings>) => { const n = { ...s, ...patch }; setS(n); await savePrinterSettings(n); };
 
@@ -167,6 +169,22 @@ export function PrinterTab() {
         <div className={clsx("mt-4 rounded-2xl border-2 border-dashed p-6 text-center transition", lastScan ? "border-emerald-300 bg-emerald-50" : "border-navy-200")}>
           {lastScan ? <><CheckCircle2 className="mx-auto size-8 text-emerald-500" /><p className="mt-2 font-semibold text-emerald-700">Scanner works!</p><p className="font-mono text-lg">{lastScan}</p></>
             : <><ScanBarcode className="mx-auto size-8 text-navy-300" /><p className="mt-2 font-semibold text-navy-600">Scan any barcode now to test</p><p className="text-xs text-navy-400">Don't click inside a text box first.</p></>}
+        </div>
+        <div className="mt-5">
+          <label className="label">Ask "How many?" on the till</label>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {([
+              ["scan", "After each scan", "Recommended. Scan, tap the number. Just one? Scan the next item."],
+              ["always", "After scan and tap", "Also when you tap a product on the screen."],
+              ["off", "Never", "Every scan adds 1. Change numbers in the cart."],
+            ] as [AskQty, string, string][]).map(([v, t, d]) => (
+              <button key={v} onClick={() => { setAskQty(v); void saveAskQty(v); toast("Saved for this device."); }}
+                className={clsx("rounded-2xl border-2 p-3 text-left transition", askQty === v ? "border-sea-400 bg-sea-50" : "border-navy-100 hover:border-navy-200")}>
+                <div className="font-bold text-navy-800">{t}</div>
+                <div className="text-xs text-navy-400">{d}</div>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

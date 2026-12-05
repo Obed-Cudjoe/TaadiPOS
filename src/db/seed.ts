@@ -86,6 +86,17 @@ export async function seedDemo() {
     id: uuid(), shop_id, category_id: categories[ci]!.id, name, barcode: ean13(i + 1),
     price, cost, stock, low_stock: 5, unit, active: true, updated_at: iso,
   }));
+  // Crates / packs and expiry dates, so the demo shows those features
+  const PACKS: Record<string, [string, number, number]> = {
+    "Coca-Cola 500ml": ["crate", 24, 200], "Fanta Orange 500ml": ["crate", 24, 200], "Voltic Water 500ml": ["pack", 12, 45],
+    "Malta Guinness Can": ["carton", 24, 300], "Indomie Chicken 70g": ["carton", 40, 220], "Ideal Milk 160g": ["carton", 48, 550],
+  };
+  const EXP: Record<string, number> = { "Peak Milk Tin 160g": 12, "Ideal Milk 160g": 26, "Digestive Biscuits": -3, "Milo Tin 400g": 240, "Tom Brown 500g": 90 };
+  for (const p of products) {
+    const pk = PACKS[p.name];
+    if (pk) { p.pack_name = pk[0]; p.pack_size = pk[1]; p.pack_price = pk[2]; }
+    if (EXP[p.name] !== undefined) p.expiry = toISODate(addDays(now, EXP[p.name]!));
+  }
 
   // ~14 days of believable history so the reports look alive.
   const sales: Sale[] = [];
@@ -132,6 +143,14 @@ export async function seedDemo() {
   audit.push({ id: uuid(), shop_id, staff_id: staff[2]!.id, staff_name: "Abena", action: "stock_down", amount: r2(2 * milo.cost), approved_by: "Auntie Esi", device_id: "DM",
     summary: `${milo.name}: stock lowered by 2 (${milo.stock + 2} → ${milo.stock}) · Damaged tins`, details: { product_id: milo.id, name: milo.name, qty: 2, from: milo.stock + 2, to: milo.stock, note: "Damaged tins" },
     created_at: new Date(now.getTime() - 3600_000).toISOString() });
+  const paidAfter = sales.filter((x) => x.created_at >= startOfDay(now).toISOString() && x.staff_name === "Kojo" && x.status === "completed").at(-1);
+  if (paidAfter) {
+    const coke = products[0]!;
+    audit.push({ id: uuid(), shop_id, staff_id: staff[1]!.id, staff_name: "Kojo", action: "items_removed", amount: r2(2 * coke.price), approved_by: null, device_id: "DM",
+      summary: `Receipt ${paidAfter.receipt_no}: taken off before payment: 2× ${coke.name} (GH₵${(2 * coke.price).toFixed(2)})`,
+      details: { sale_id: paidAfter.id, receipt_no: paidAfter.receipt_no, items: [{ name: coke.name, qty: 2, price: coke.price, at: paidAfter.created_at }], sale_total: paidAfter.total },
+      created_at: paidAfter.created_at });
+  }
 
   await db.transaction("rw", [db.shop, db.staff, db.categories, db.products, db.sales, db.meta, db.audit], async () => {
     await db.audit.bulkPut(audit);
@@ -139,7 +158,7 @@ export async function seedDemo() {
       id: shop_id, name: "Auntie Esi Provisions", code: "MKC01", owner_name: "Esi Arthur", phone: "0244000111",
       address: "Shop 14, Market Circle", area: "Takoradi", receipt_header: "Market Circle, Takoradi",
       receipt_footer: "Thank you! Goods sold are not returnable.", receipt_width: 58, plan: "standard",
-      monthly_fee: 200, paid_until: toISODate(addDays(now, 19)), grace_days: 3, status: "active", updated_at: iso,
+      monthly_fee: 200, paid_until: toISODate(addDays(now, 19)), grace_days: 3, status: "active", updated_at: iso, whatsapp: "0244000111",
     });
     await db.staff.bulkPut(staff);
     await db.categories.bulkPut(categories);

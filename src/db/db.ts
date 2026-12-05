@@ -27,6 +27,12 @@ export interface Shop {
   status: "active" | "suspended";
   /** Owner's choice: may TaadiPOS support see detailed sales (top products, staff, voids)? Totals are always visible. */
   share_details?: boolean;
+  /** Devices bought on top of the plan (GH₵50/month each). Set by TaadiPOS admin only. */
+  extra_devices?: number;
+  /** Owner's WhatsApp number for the end-of-day summary (e.g. 0241234567). */
+  whatsapp?: string | null;
+  /** Cashiers must type the MoMo transaction ID before finishing a MoMo sale. */
+  momo_ref_required?: boolean;
   updated_at?: string;
 }
 
@@ -56,7 +62,8 @@ export interface Perms {
 
 /** One line in the shop's tamper-proof activity log (server: append-only, nobody can edit or delete). */
 export type AuditAction =
-  | "void_sale" | "price_till" | "discount" | "product_price" | "stock_down" | "drawer_open" | "cash_count" | "perms_change";
+  | "void_sale" | "price_till" | "discount" | "product_price" | "stock_down" | "drawer_open" | "cash_count" | "perms_change"
+  | "items_removed" | "cart_cleared" | "held_deleted" | "device_removed";
 export interface AuditEntry {
   id: string;
   shop_id: string;
@@ -93,6 +100,13 @@ export interface Product {
   low_stock: number;
   unit: string;
   active: boolean;
+  /** Sold / received in packs too: e.g. 24 bottles in a "crate", 30 sachets in a "bag". */
+  pack_size?: number | null;
+  pack_name?: string | null;
+  /** Price for one whole pack (often cheaper than pack_size × price). Empty = pack_size × price. */
+  pack_price?: number | null;
+  /** Earliest expiry date of the stock on the shelf (YYYY-MM-DD). */
+  expiry?: string | null;
   updated_at: string;
 }
 
@@ -128,6 +142,8 @@ export interface Sale {
   paid: number;
   change_given: number;
   payment_method: PaymentMethod;
+  /** MoMo transaction ID from the payment SMS (MoMo sales only). */
+  momo_ref?: string | null;
   status: "completed" | "voided";
   void_reason?: string | null;
   device_id: string;
@@ -289,5 +305,5 @@ export async function clearLocalShopData() {
       ]);
     },
   );
-  await db.meta.bulkDelete(["lastPull", "mode", "staffId"]);
+  await db.meta.bulkDelete(["lastPull", "mode", "staffId", "deviceStatus"]);
 }

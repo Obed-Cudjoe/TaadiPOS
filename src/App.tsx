@@ -4,7 +4,8 @@ import { useSession } from "./lib/session";
 import type { Role } from "./db/db";
 import { AppShell } from "./components/AppShell";
 import { OwnerShell } from "./components/OwnerShell";
-import { ChoosePasswordScreen, LockedScreen, LoginScreen, PinScreen, Splash } from "./pages/app/Gate";
+import { ChoosePasswordScreen, DeviceLimitScreen, LockedScreen, LoginScreen, PinScreen, Splash } from "./pages/app/Gate";
+import { useDeviceStatus } from "./lib/devices";
 import Sell from "./pages/app/Sell";
 import { useApplyUpdateOnNavigate } from "./lib/pwa";
 
@@ -27,10 +28,12 @@ const Loading = () => <div className="grid h-full place-items-center p-10 text-n
 /** Shop login → staff PIN → rent check. Then each role goes to its own area. */
 function PosGate() {
   const { ready, mode, staff, rent, shop, pwState } = useSession();
+  const device = useDeviceStatus();
   useApplyUpdateOnNavigate();
   if (!ready) return <Splash />;
   if (mode === "none" || !shop) return <LoginScreen />;
   if (mode === "cloud" && pwState === "required") return <ChoosePasswordScreen />;
+  if (mode === "cloud" && device && !device.ok) return <DeviceLimitScreen status={device} />;
   if (!staff) return <PinScreen />;
   if (rent?.locked) return <LockedScreen />;
   return <Outlet />;

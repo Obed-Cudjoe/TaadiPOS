@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { Ban, Banknote, Inbox, Lock, PackageMinus, Percent, ShieldCheck, Tag, UserCog } from "lucide-react";
+import { Ban, Banknote, Eraser, Inbox, Lock, MonitorX, PackageMinus, PauseCircle, Percent, ShieldCheck, Tag, UserCog, X } from "lucide-react";
 import { db, type AuditAction } from "../../db/db";
 import { addDays, cedi, fmtDate, fmtTime, startOfDay, toISODate } from "../../lib/format";
 import { Badge, Empty, PageHeader } from "../../components/ui";
@@ -16,13 +16,19 @@ const TYPES: { k: AuditAction | "all" | "approved"; label: string }[] = [
   { k: "stock_down", label: "Stock lowered" },
   { k: "drawer_open", label: "Drawer opened" },
   { k: "cash_count", label: "Cash counts" },
+  { k: "items_removed", label: "Items taken off a sale" },
+  { k: "cart_cleared", label: "Sales cleared" },
+  { k: "held_deleted", label: "Held sales deleted" },
   { k: "perms_change", label: "Staff permissions" },
+  { k: "device_removed", label: "Devices removed" },
   { k: "approved", label: "Approved with PIN" },
 ];
 const ICON: Record<AuditAction, React.ReactNode> = {
   void_sale: <Ban className="size-4" />, price_till: <Tag className="size-4" />, discount: <Percent className="size-4" />,
   product_price: <Tag className="size-4" />, stock_down: <PackageMinus className="size-4" />, drawer_open: <Inbox className="size-4" />,
   cash_count: <Banknote className="size-4" />, perms_change: <UserCog className="size-4" />,
+  items_removed: <X className="size-4" />, cart_cleared: <Eraser className="size-4" />, held_deleted: <PauseCircle className="size-4" />,
+  device_removed: <MonitorX className="size-4" />,
 };
 
 /** OWNER ONLY: the shop's tamper-proof activity log. */

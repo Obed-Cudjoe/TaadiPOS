@@ -20,3 +20,5 @@ export const PLANS = {
   supermarket: { name: "Supermarket", fee: 350, blurb: "Mini-marts & wholesale with many tills", tills: 5, staff: 20 },
 } as const;
 export type PlanKey = keyof typeof PLANS;
+/** One more device on top of the plan (phone, tablet or laptop), GH₵ per month. */
+export const EXTRA_DEVICE_FEE = 50;

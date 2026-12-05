@@ -4,6 +4,8 @@ import { r2 } from "../lib/format";
 import { hashPin, verifyPin } from "../lib/pin";
 import { requestSync } from "./sync";
 import { permSummary } from "../lib/perms";
+import { lineName, lineUnits, normalPrice } from "../lib/packs";
+import { PLANS } from "../lib/config";
 
 /**
  * Every change is saved locally first (instant, works offline), then queued in the
@@ -41,6 +43,27 @@ export interface CartLine {
   price: number; // unit price (editable for haggling — owner, trusted manager, or with owner approval)
   /** Name of the person who approved a price change with their PIN (when the seller wasn't allowed). */
   price_ok_by?: string | null;
+  /** This line sells WHOLE PACKS: units per pack (e.g. 24 = crate). qty = number of packs, price = per pack. */
+  pack?: number | null;
+}
+
+/** Something taken off a sale before payment (the owner sees these in the activity log). */
+export interface RemovedItem { name: string; qty: number; price: number; at: string }
+
+const money = (n: number) => `GH₵${n.toFixed(2)}`;
+const removedText = (xs: RemovedItem[]) => xs.map((x) => `${x.qty}× ${x.name} (${money(r2(x.qty * x.price))})`).join(", ");
+const removedValue = (xs: RemovedItem[]) => r2(xs.reduce((a, x) => a + x.qty * x.price, 0));
+
+/** Sale cleared, emptied item by item, or a held sale deleted, without anyone paying. Logged for the owner. */
+export async function logCartEvent(e: { shop_id: string; actor: Actor; kind: "cart_cleared" | "held_deleted" | "emptied"; lines: RemovedItem[]; label?: string }) {
+  if (!e.lines.length) return;
+  const value = removedValue(e.lines);
+  const what = e.kind === "held_deleted" ? `Deleted held sale${e.label ? ` "${e.label}"` : ""}` : e.kind === "emptied" ? "Took every item off a sale (no payment)" : "Cleared a sale without payment";
+  await db.transaction("rw", [db.audit, db.outbox, db.meta], async () => {
+    await logAudit({ shop_id: e.shop_id, actor: e.actor, action: e.kind === "held_deleted" ? "held_deleted" : "cart_cleared", amount: value,
+      summary: `${what}: ${removedText(e.lines)}`.slice(0, 500), details: { kind: e.kind, items: e.lines.slice(0, 40) } });
+  });
+  requestSync();
 }
 
 export interface CheckoutInput {
@@ -52,18 +75,27 @@ export interface CheckoutInput {
   paid: number;
   /** Who approved the discount with their PIN (null = the seller was allowed alone). */
   discount_ok_by?: string | null;
+  /** MoMo transaction ID from the payment SMS. */
+  momo_ref?: string | null;
+  /** Items taken off THIS sale before payment. */
+  removed?: RemovedItem[];
 }
 
 export async function completeSale(input: CheckoutInput): Promise<Sale> {
   const { shop, staff, lines, method } = input;
-  const items: SaleItem[] = lines.map((l) => ({
-    product_id: l.product.id,
-    name: l.product.name,
-    qty: l.qty,
-    price: r2(l.price),
-    cost: r2(l.product.cost),
-    line_total: r2(l.qty * l.price),
-  }));
+  // Stock is in single units: a crate line of 2 × 24 becomes 48 units at (crate price ÷ 24) each
+  const items: SaleItem[] = lines.map((l) => {
+    const units = lineUnits(l);
+    const line_total = r2(l.qty * l.price);
+    return {
+      product_id: l.product.id,
+      name: lineName(l),
+      qty: units,
+      price: l.pack ? r2(line_total / units) : r2(l.price),
+      cost: r2(l.product.cost),
+      line_total,
+    };
+  });
   const subtotal = r2(items.reduce((s, i) => s + i.line_total, 0));
   const discount = Math.min(r2(input.discount || 0), subtotal);
   const total = r2(subtotal - discount);
@@ -84,6 +116,7 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
     paid,
     change_given: change,
     payment_method: method,
+    momo_ref: method === "momo" ? (input.momo_ref?.trim().slice(0, 40) || null) : null,
     status: "completed",
     device_id: await getDeviceId(),
     created_at: nowISO(),
@@ -91,18 +124,18 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
     synced: 0,
   };
 
-  const fmt = (n: number) => `GH₵${n.toFixed(2)}`;
-  const changed = lines.filter((l) => r2(l.price) !== r2(l.product.price));
+  const fmt = money;
+  const changed = lines.filter((l) => r2(l.price) !== r2(normalPrice(l)));
   await db.transaction("rw", [db.sales, db.products, db.stockMoves, db.outbox, db.meta, db.audit], async () => {
     await db.sales.add(sale);
     const actor = { id: staff.id, name: staff.name };
     if (changed.length) {
-      const lost = r2(changed.reduce((a, l) => a + (l.product.price - l.price) * l.qty, 0));
+      const lost = r2(changed.reduce((a, l) => a + (normalPrice(l) - l.price) * l.qty, 0));
       const by = [...new Set(changed.map((l) => l.price_ok_by).filter(Boolean))].join(", ") || null;
       await logAudit({
         shop_id: shop.id, actor, action: "price_till", amount: lost, approved_by: by,
-        summary: `Receipt ${sale.receipt_no}: ` + changed.map((l) => `${l.qty}× ${l.product.name} ${fmt(l.product.price)} → ${fmt(l.price)}`).join(", "),
-        details: { sale_id: sale.id, receipt_no: sale.receipt_no, lines: changed.map((l) => ({ product_id: l.product.id, name: l.product.name, qty: l.qty, from: l.product.price, to: r2(l.price) })) },
+        summary: `Receipt ${sale.receipt_no}: ` + changed.map((l) => `${l.qty}× ${lineName(l)} ${fmt(normalPrice(l))} → ${fmt(l.price)}`).join(", "),
+        details: { sale_id: sale.id, receipt_no: sale.receipt_no, lines: changed.map((l) => ({ product_id: l.product.id, name: lineName(l), qty: l.qty, from: normalPrice(l), to: r2(l.price) })) },
       });
     }
     if (discount > 0) {
@@ -110,6 +143,13 @@ export async function completeSale(input: CheckoutInput): Promise<Sale> {
         shop_id: shop.id, actor, action: "discount", amount: discount, approved_by: input.discount_ok_by ?? null,
         summary: `Receipt ${sale.receipt_no}: discount ${fmt(discount)} (${subtotal ? Math.round((discount / subtotal) * 100) : 0}% of ${fmt(subtotal)})`,
         details: { sale_id: sale.id, receipt_no: sale.receipt_no, subtotal, discount },
+      });
+    }
+    if (input.removed?.length) {
+      await logAudit({
+        shop_id: shop.id, actor, action: "items_removed", amount: removedValue(input.removed),
+        summary: `Receipt ${sale.receipt_no}: taken off before payment: ${removedText(input.removed)}`.slice(0, 500),
+        details: { sale_id: sale.id, receipt_no: sale.receipt_no, items: input.removed.slice(0, 40), sale_total: total },
       });
     }
     for (const it of items) {
@@ -160,8 +200,13 @@ export async function saveProduct(p: Partial<Product> & { name: string; shop_id:
     low_stock: Number(p.low_stock ?? 5),
     unit: p.unit || "pc",
     active: p.active ?? true,
+    pack_size: p.pack_size !== undefined ? (Number(p.pack_size) > 1 ? r2(Number(p.pack_size)) : null) : existing?.pack_size ?? null,
+    pack_name: p.pack_name !== undefined ? (p.pack_name?.trim().slice(0, 20) || null) : existing?.pack_name ?? null,
+    pack_price: p.pack_price !== undefined ? (Number(p.pack_price) > 0 ? r2(Number(p.pack_price)) : null) : existing?.pack_price ?? null,
+    expiry: p.expiry !== undefined ? (p.expiry || null) : existing?.expiry ?? null,
     updated_at: nowISO(),
   };
+  if (!row.pack_size) { row.pack_name = null; row.pack_price = null; }
   if (row.barcode) {
     const dup = await db.products.where("barcode").equals(row.barcode).first();
     if (dup && dup.id !== row.id) throw new Error(`Barcode already used by "${dup.name}"`);
@@ -185,6 +230,20 @@ export async function saveProduct(p: Partial<Product> & { name: string; shop_id:
   if (!existing && openingStock) await adjustStock(row.id, openingStock, "opening", staffName, "Opening stock");
   requestSync();
   return row;
+}
+
+/** Set the earliest expiry date on the shelf (from Receive stock). */
+export async function setExpiry(productId: string, expiry: string | null) {
+  const p = await db.products.get(productId);
+  if (!p || (p.expiry ?? null) === expiry) return;
+  const row: Product = { ...p, expiry, updated_at: nowISO() };
+  await db.transaction("rw", [db.products, db.outbox, db.meta], async () => {
+    await db.products.put(row);
+    const { stock: _s, ...payload } = row;
+    void _s;
+    await enqueue("upsert_product", payload);
+  });
+  requestSync();
 }
 
 export async function adjustStock(productId: string, delta: number, reason: "restock" | "adjust" | "opening", staffName: string, note = "", actor?: Actor, approvedBy: string | null = null) {
@@ -226,6 +285,13 @@ export async function saveStaff(s: { id?: string; shop_id: string; name: string;
   // PINs are salted, so check each active staff member for a clash
   if (s.pin) for (const x of await db.staff.toArray())
     if (x.active && x.id !== existing?.id && (await verifyPin(s.shop_id, s.pin, x.pin_hash))) throw new Error(`That PIN is already used by ${x.name}. Choose another.`);
+  // Plan limit on active staff PINs (the server checks too)
+  if ((s.active ?? true) && !(existing?.active) && (await getMeta<string>("mode", "demo")) === "cloud") {
+    const shop = await db.shop.get(s.shop_id);
+    const max = shop ? PLANS[shop.plan]?.staff : undefined;
+    const n = (await db.staff.toArray()).filter((x) => x.active && x.id !== existing?.id).length;
+    if (max && n >= max) throw new Error(`Your ${PLANS[shop!.plan].name} plan allows ${max} staff PINs. Turn off someone who left, or ask TaadiPOS to upgrade.`);
+  }
   const pin_hash = s.pin ? await hashPin(s.shop_id, s.pin) : existing!.pin_hash;
   const row: Staff = {
     id: existing?.id ?? uuid(), shop_id: s.shop_id, name: s.name.trim(), role: s.role, pin_hash,
@@ -268,6 +334,8 @@ export async function updateShop(patch: Partial<Shop>) {
     receipt_footer: patch.receipt_footer ?? shop.receipt_footer,
     receipt_width: patch.receipt_width ?? shop.receipt_width,
     share_details: patch.share_details ?? shop.share_details ?? true,
+    whatsapp: patch.whatsapp !== undefined ? patch.whatsapp : shop.whatsapp ?? null,
+    momo_ref_required: patch.momo_ref_required ?? shop.momo_ref_required ?? false,
   };
   await db.shop.update(shop.id, allowed);
   await enqueue("update_shop", { id: shop.id, ...allowed });

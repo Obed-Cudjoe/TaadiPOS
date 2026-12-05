@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import clsx from "clsx";
 import { Apple, Coffee, Droplets, Milk, Package, ShoppingBag, ArrowRight, BatteryCharging, Bluetooth, BookUser, Check, ChevronDown, CloudOff, MessageCircle, Phone, Printer, ScanBarcode, ShieldCheck, Smartphone, Sparkles, TrendingUp, Users, Wallet, Zap } from "lucide-react";
-import { CLOUD_CONFIGURED, OWNER_NAME, OWNER_PHONE, PLANS, type PlanKey } from "../lib/config";
+import { CLOUD_CONFIGURED, EXTRA_DEVICE_FEE, OWNER_NAME, OWNER_PHONE, PLANS, type PlanKey } from "../lib/config";
 import { supabase } from "../lib/supabase";
 import { db } from "../db/db";
 import { uuid } from "../lib/id";
@@ -225,11 +225,12 @@ function Pricing() {
               <p className={clsx("text-sm", hot ? "text-navy-200" : "text-navy-400")}>{p.blurb}</p>
               <div className="mt-5 font-display text-5xl font-extrabold">₵{p.fee}<span className={clsx("text-base font-semibold", hot ? "text-navy-300" : "text-navy-400")}>/month</span></div>
               <ul className="mt-6 flex-1 space-y-3 text-sm">
-                {[`${p.tills} till${p.tills > 1 ? "s" : ""} / device${p.tills > 1 ? "s" : ""}`, `Up to ${p.staff} staff PINs`, "Unlimited products & sales", "Offline mode + cloud backup", "Receipt printer & scanner support", "Customer credit book", k === "starter" ? "WhatsApp support" : "Priority support & stock reports", ...(k === "supermarket" ? ["Multi-till sync & manager reports", "On-site staff training"] : [])].map((f) => (
+                {[`${p.tills} device${p.tills > 1 ? "s" : ""} (phone, tablet or laptop)`, `Up to ${p.staff} staff PINs`, "Unlimited products & sales", "Offline mode + cloud backup", "Receipt printer & scanner support", "Cash + MoMo, crates & packs, expiry alerts", k === "starter" ? "WhatsApp support" : "Priority support & stock reports", ...(k === "supermarket" ? ["Multi-till sync & manager reports", "On-site staff training"] : [])].map((f) => (
                   <li key={f} className="flex gap-2"><Check className={clsx("size-5 shrink-0", hot ? "text-gold-300" : "text-sea-500")} /> {f}</li>
                 ))}
               </ul>
-              <a href="#demo" className="mt-8"><Button className="w-full" size="lg" variant={hot ? "gold" : "dark"}>Start 14-day free trial</Button></a>
+              <p className={clsx("mt-6 text-xs", hot ? "text-navy-300" : "text-navy-400")}>Extra device: ₵{EXTRA_DEVICE_FEE}/month each.</p>
+              <a href="#demo" className="mt-3"><Button className="w-full" size="lg" variant={hot ? "gold" : "dark"}>Start 14-day free trial</Button></a>
             </div>
           );
         })}

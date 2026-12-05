@@ -2,12 +2,14 @@ import { useApplyUpdateWhenIdle } from "../../lib/pwa";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { Delete, Eye, EyeOff, KeyRound, Lock, LogOut, MessageCircle, RefreshCw, ShieldCheck, Store, WifiOff } from "lucide-react";
+import { CloudUpload, Delete, Eye, EyeOff, KeyRound, Lock, LogOut, MessageCircle, MonitorSmartphone, RefreshCw, ShieldCheck, Store, WifiOff } from "lucide-react";
 import { useSession } from "../../lib/session";
-import { CLOUD_CONFIGURED, OWNER_NAME, OWNER_PHONE } from "../../lib/config";
+import { CLOUD_CONFIGURED, EXTRA_DEVICE_FEE, OWNER_NAME, OWNER_PHONE, PLANS } from "../../lib/config";
+import { checkDevice, removeDevice, type DeviceRow, type DeviceStatus } from "../../lib/devices";
+import { verifyPin } from "../../lib/pin";
 import { Button, Field, Logo, useToast } from "../../components/ui";
-import { fmtDate, initials, cedi } from "../../lib/format";
-import { saveStaff } from "../../db/actions";
+import { fmtDate, fmtDateTime, initials, cedi } from "../../lib/format";
+import { logAudit, saveStaff } from "../../db/actions";
 import { pinWaitSeconds } from "../../lib/pin";
 import { syncNow } from "../../db/sync";
 import { APP_BUILD } from "../../lib/version";
@@ -282,5 +284,98 @@ export function Splash() {
     <div className="bg-ocean grid min-h-dvh place-items-center">
       <div className="animate-pulse"><Logo light size={56} /></div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ Device limit (plan)
+/**
+ * Shown when this phone / laptop doesn't have a slot in the shop's plan. Waiting sales on this device still
+ * upload in the background. The OWNER can free a slot here (owner PIN), or TaadiPOS can add a device.
+ */
+export function DeviceLimitScreen({ status }: { status: DeviceStatus }) {
+  useApplyUpdateWhenIdle();
+  const { shop, staffList, signOut } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState("");
+  const [removing, setRemoving] = useState<DeviceRow | null>(null);
+  const [pin, setPin] = useState("");
+  const [err, setErr] = useState("");
+  const plan = shop ? PLANS[shop.plan] : null;
+  const removed = status.reason === "removed";
+  const others = status.devices.filter((d) => !d.me);
+  const msg = `Hello, ${shop?.name} (${shop?.code}) needs one more TaadiPOS device. Please add an extra device (GH₵${EXTRA_DEVICE_FEE}/month) or upgrade our plan.`;
+
+  const confirmRemove = async () => {
+    if (!removing || !shop) return;
+    setErr("");
+    const owner = (await Promise.all(staffList.filter((s) => s.active && s.role === "owner").map(async (s) => ((await verifyPin(shop.id, pin, s.pin_hash)) ? s : null)))).find(Boolean);
+    if (!owner) { setErr("That is not the owner's PIN."); setPin(""); return; }
+    setBusy("remove");
+    try {
+      const st = await removeDevice(removing.install_id);
+      await logAudit({ shop_id: shop.id, actor: { id: owner.id, name: owner.name }, action: "device_removed",
+        summary: `Removed device ${removing.label || ""}${removing.code ? ` (till ${removing.code})` : ""} to sign in a new one`, details: { label: removing.label, code: removing.code } }).catch(() => undefined);
+      setRemoving(null); setPin("");
+      toast(st?.ok ? "Done. This device now has the free slot." : "Device removed.");
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
+  };
+
+  return (
+    <Frame>
+      <div className="rounded-3xl bg-white p-7 shadow-[var(--shadow-lift)]">
+        <div className="mx-auto grid size-16 place-items-center rounded-3xl bg-gold-50 text-gold-600"><MonitorSmartphone className="size-8" /></div>
+        <h1 className="mt-4 text-center font-display text-2xl font-extrabold">{removed ? "This device was removed" : "Device limit reached"}</h1>
+        <p className="mt-2 text-center text-sm text-navy-500">
+          {removed
+            ? <>The owner (or TaadiPOS) removed this device from <b>{shop?.name}</b>, and all {status.limit} device slot{status.limit === 1 ? " is" : "s are"} now in use.</>
+            : <><b>{shop?.name}</b> is on the <b>{plan?.name}</b> plan: <b>{status.limit} device{status.limit === 1 ? "" : "s"}</b>. {status.limit === 1 ? "It is" : "They are all"} already in use.</>}
+        </p>
+        <ul className="mt-5 space-y-2">
+          {others.map((d) => (
+            <li key={d.install_id} className="flex items-center gap-3 rounded-2xl bg-navy-50/70 p-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white text-navy-500 ring-1 ring-navy-100"><MonitorSmartphone className="size-4" /></span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-navy-800">{d.label || "Device"}{d.code ? ` · till ${d.code}` : ""}</div>
+                <div className="text-xs text-navy-400">Last used {fmtDateTime(d.last_seen)}</div>
+              </div>
+              {status.removals_left > 0 && <Button size="sm" variant="ghost" className="!text-coral-600" onClick={() => { setRemoving(d); setErr(""); setPin(""); }}>Remove</Button>}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-xs text-navy-400">
+          Replacing a lost or old device? The <b>owner</b> can remove it here with the owner PIN ({status.removals_left} removal{status.removals_left === 1 ? "" : "s"} left this month).
+          A device that isn't used for 30 days frees its slot by itself.
+        </p>
+        <div className="mt-5 grid gap-2">
+          <a href={`https://wa.me/${OWNER_PHONE}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer"
+            className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#25D366] font-semibold text-white hover:brightness-95">
+            <MessageCircle className="size-5" /> Add a device (GH₵{EXTRA_DEVICE_FEE}/month)
+          </a>
+          <Button variant="soft" loading={busy === "check"} onClick={async () => { setBusy("check"); const s = await checkDevice(true); setBusy(""); if (s && !s.ok) toast("Still no free slot.", "info"); }}>
+            <RefreshCw className="size-4" /> Check again
+          </Button>
+        </div>
+        <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-navy-400"><CloudUpload className="size-3.5" /> Sales already on this device still upload.</p>
+        <div className="mt-4 flex justify-center text-xs font-semibold text-navy-400">
+          <button onClick={() => void signOut()} className="hover:text-navy-700">Sign this device out</button>
+        </div>
+      </div>
+      {removing && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/60 p-4" onClick={() => setRemoving(null)}>
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6" onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-display text-lg font-extrabold">Remove {removing.label || "this device"}?</h2>
+            <p className="mt-1 text-sm text-navy-500">It will stop working (its waiting sales still upload). Type the <b>owner's PIN</b>.</p>
+            <input autoFocus aria-label="Owner PIN" inputMode="numeric" type="password" maxLength={4} value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))} onKeyDown={(e) => e.key === "Enter" && pin.length === 4 && void confirmRemove()}
+              className="input mt-4 h-14 text-center text-2xl font-bold tracking-[0.5em]" />
+            {err && <p className="mt-2 text-sm font-semibold text-coral-600">{err}</p>}
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button variant="danger" disabled={pin.length !== 4} loading={busy === "remove"} onClick={() => void confirmRemove()}>Remove</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Frame>
   );
 }

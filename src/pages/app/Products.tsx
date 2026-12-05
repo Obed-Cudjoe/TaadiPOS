@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { expiryState, expiryText, hasPack, packLabel, packPrice } from "../../lib/packs";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import { Link } from "react-router-dom";
@@ -23,14 +25,15 @@ export default function Products() {
   const categories = useLiveQuery(() => db.categories.orderBy("sort").filter((c) => !c.deleted).toArray(), []) ?? [];
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<"all" | "low" | "out" | string>("all");
+  const [sp] = useSearchParams();
+  const [filter, setFilter] = useState<"all" | "low" | "out" | "expiry" | string>(() => sp.get("filter") || "all");
   const [edit, setEdit] = useState<Product | "new" | null>(null);
   const [restock, setRestock] = useState<Product | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
   const [camAdd, setCamAdd] = useState(false);
 
   const rows = products.filter((p) =>
-    (filter === "all" || (filter === "low" ? p.stock > 0 && p.stock <= p.low_stock : filter === "out" ? p.stock <= 0 : p.category_id === filter)) &&
+    (filter === "all" || (filter === "low" ? p.stock > 0 && p.stock <= p.low_stock : filter === "out" ? p.stock <= 0 : filter === "expiry" ? !!expiryState(p) : p.category_id === filter)) &&
     (!q || p.name.toLowerCase().includes(q.toLowerCase()) || (p.barcode ?? "").includes(q)));
 
   const stockValue = products.reduce((s, p) => s + Math.max(0, p.stock) * p.cost, 0);
@@ -77,6 +80,7 @@ export default function Products() {
             <option value="all">All products</option>
             <option value="low">Running low</option>
             <option value="out">Out of stock</option>
+            <option value="expiry">Expired or expiring soon</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
@@ -94,7 +98,8 @@ export default function Products() {
                     <tr key={p.id} className={clsx("hover:bg-navy-50/40", !p.active && "opacity-50")}>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-navy-800">{p.name}</div>
-                        <div className="font-mono text-xs text-navy-400">{p.barcode || "no barcode"}</div>
+                        <div className="font-mono text-xs text-navy-400">{p.barcode || "no barcode"}{hasPack(p) && <span className="ml-2 font-sans font-semibold text-sea-700">· {packLabel(p)} {cedi(packPrice(p))}</span>}</div>
+                        {expiryState(p) && <div className={clsx("mt-0.5 text-xs font-bold", expiryState(p) === "expired" ? "text-coral-600" : "text-gold-600")}>{expiryText(p)}</div>}
                       </td>
                       <td className="px-4 py-3">{c && <span className="chip" style={{ background: `${c.color}1A`, color: c.color }}>{c.name}</span>}</td>
                       <td className="px-4 py-3 text-right font-semibold tabular">{cedi(p.price)}</td>
@@ -152,17 +157,23 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
   if (key !== lastKey) {
     setLastKey(key);
     setErr("");
-    setForm(p ? { name: p.name, barcode: p.barcode ?? "", category_id: p.category_id ?? "", price: String(p.price), cost: String(p.cost), low_stock: String(p.low_stock), unit: p.unit, active: p.active }
-      : { name: "", barcode: initialBarcode ?? "", category_id: categories[0]?.id ?? "", price: "", cost: "", low_stock: "5", unit: "pc", opening: "", active: true });
+    setForm(p ? { name: p.name, barcode: p.barcode ?? "", category_id: p.category_id ?? "", price: String(p.price), cost: String(p.cost), low_stock: String(p.low_stock), unit: p.unit, active: p.active,
+        pack_on: hasPack(p), pack_size: p.pack_size ? String(p.pack_size) : "", pack_name: p.pack_name ?? "crate", pack_price: p.pack_price ? String(p.pack_price) : "", expiry: p.expiry ?? "" }
+      : { name: "", barcode: initialBarcode ?? "", category_id: categories[0]?.id ?? "", price: "", cost: "", low_stock: "5", unit: "pc", opening: "", active: true,
+        pack_on: false, pack_size: "", pack_name: "crate", pack_price: "", expiry: "" });
   }
   const f = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((x) => ({ ...x, [k]: e.target.value }));
   const save = async () => {
     if (!String(form.name).trim()) return setErr("Enter a product name");
     if (!(Number(form.price) > 0)) return setErr("Enter a selling price");
+    const packOn = Boolean(form.pack_on);
+    if (packOn && !(Number(form.pack_size) > 1)) return setErr("How many are in one pack? (e.g. 24 in a crate)");
+    const packPriceNew = packOn && Number(form.pack_price) > 0 ? Math.round(Number(form.pack_price) * 100) / 100 : null;
     let approvedBy: string | null = null;
     if (p && staff) {
       const price = Math.round(Number(form.price) * 100) / 100, cost = Math.round(Number(form.cost || 0) * 100) / 100;
-      const changes = [p.price !== price && `price ${cedi(p.price)} → ${cedi(price)}`, p.cost !== cost && (seeCost ? `cost ${cedi(p.cost)} → ${cedi(cost)}` : "cost price")].filter(Boolean);
+      const changes = [p.price !== price && `price ${cedi(p.price)} → ${cedi(price)}`, p.cost !== cost && (seeCost ? `cost ${cedi(p.cost)} → ${cedi(cost)}` : "cost price"),
+        (p.pack_price ?? null) !== packPriceNew && `${String(form.pack_name || "pack")} price ${p.pack_price ? cedi(p.pack_price) : "none"} → ${packPriceNew ? cedi(packPriceNew) : "none"}`].filter(Boolean);
       if (changes.length) {
         const ok = await gate("edit_products", `${p.name}: change ${changes.join(", ")}`);
         if (!ok) return;
@@ -172,7 +183,8 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
     setBusy(true);
     try {
       const saved = await saveProduct({ id: p?.id, shop_id: shop!.id, name: String(form.name), barcode: String(form.barcode), category_id: String(form.category_id) || null,
-        price: Number(form.price), cost: Number(form.cost || 0), low_stock: Number(form.low_stock || 0), unit: String(form.unit), active: Boolean(form.active) }, Number(form.opening || 0), staff?.name, staff ? { id: staff.id, name: staff.name } : undefined, approvedBy);
+        price: Number(form.price), cost: Number(form.cost || 0), low_stock: Number(form.low_stock || 0), unit: String(form.unit), active: Boolean(form.active),
+        pack_size: packOn ? Number(form.pack_size) : null, pack_name: packOn ? String(form.pack_name || "pack") : null, pack_price: packPriceNew, expiry: String(form.expiry || "") || null }, Number(form.opening || 0), staff?.name, staff ? { id: staff.id, name: staff.name } : undefined, approvedBy);
       toast(isNew ? "Product added" : "Product saved");
       onSaved?.(saved);
       onClose();
@@ -215,6 +227,27 @@ export function ProductModal({ product, onClose, categories, initialBarcode, hid
             {["pc", "btl", "can", "tin", "pack", "bag", "box", "sachet", "card", "kg", "litre", "dozen", "crate", "yard"].map((u) => <option key={u}>{u}</option>)}
           </select>
         </label>
+        <Field label="Expiry date (earliest on the shelf)" type="date" value={String(form.expiry ?? "")} onChange={f("expiry")}
+          hint={form.expiry ? expiryText({ expiry: String(form.expiry) }) : "Optional. You get a warning 30 days before."} />
+        <div className="rounded-2xl bg-navy-50/60 p-3 sm:col-span-2">
+          <label className="flex items-center gap-2 text-sm font-semibold text-navy-700">
+            <input type="checkbox" checked={Boolean(form.pack_on)} onChange={(e) => setForm((x) => ({ ...x, pack_on: e.target.checked }))} className="size-4 accent-sea-500" />
+            Also sold by the crate / pack / bag (e.g. a crate of 24, a bag of 30 sachets)
+          </label>
+          {Boolean(form.pack_on) && (
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className="block"><span className="label">Pack name</span>
+                <select className="input" value={String(form.pack_name || "crate")} onChange={f("pack_name")}>
+                  {["crate", "carton", "pack", "box", "bag", "dozen", "tray", "roll", "sack", "bundle"].map((u) => <option key={u}>{u}</option>)}
+                </select>
+              </label>
+              <Field label={`${String(form.unit || "pc")} in one ${String(form.pack_name || "pack")}`} inputMode="numeric" value={String(form.pack_size ?? "")} onChange={f("pack_size")} placeholder="24" />
+              <Field label={`Price for one ${String(form.pack_name || "pack")} (GH₵)`} inputMode="decimal" value={String(form.pack_price ?? "")} onChange={f("pack_price")}
+                placeholder={Number(form.pack_size) > 1 && Number(form.price) > 0 ? String(Math.round(Number(form.pack_size) * Number(form.price) * 100) / 100) : "0.00"}
+                hint="Leave empty = same as singles" />
+            </div>
+          )}
+        </div>
         {!isNew && (
           <label className="flex items-center gap-2 text-sm font-semibold text-navy-700 sm:col-span-2">
             <input type="checkbox" checked={Boolean(form.active)} onChange={(e) => setForm((x) => ({ ...x, active: e.target.checked }))} className="size-4 accent-sea-500" />

@@ -8,6 +8,7 @@ import { hashPin, isLegacyHash, pinFailed, pinOk, pinWaitSeconds, verifyPin } fr
 import { trustedNow } from "./clock";
 import { upgradeStaffPin } from "../db/actions";
 import { daysBetween, toISODate } from "./format";
+import { leaveDevice } from "./devices";
 
 export type Mode = "none" | "demo" | "cloud";
 /** ok = the owner chose their own password · required = signed in with a TEMPORARY password (blocks the till)
@@ -196,6 +197,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (pending > 0 && !confirm(`${pending} change(s) have not uploaded yet. Signing out now will LOSE them. Continue?`)) return;
     if (supabase) {
       mineSignOut.current = true;
+      if (mode === "cloud") await leaveDevice(); // give this device's plan slot back
       // Online this also ends the login on the server. Offline it can't, so never wait long for it,
       // and always forget the login on this device.
       await Promise.race([supabase.auth.signOut().catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
@@ -207,7 +209,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionStorage.removeItem("taadi-staff");
     setStaffId(null);
     setMode("none");
-  }, []);
+  }, [mode]);
 
   const changePassword = useCallback(async (password: string, others: boolean) => {
     if (!supabase) throw new Error("Needs internet");

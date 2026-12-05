@@ -5,21 +5,22 @@ import { APP_BUILD } from "../../lib/version";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import { Bluetooth, CalendarClock, ShieldCheck, Cable, CheckCircle2, CloudUpload, Cpu, Info, LogOut, MonitorSmartphone, Printer, RefreshCw, ScanBarcode, Smartphone, Store, Trash2, UserPlus, Usb } from "lucide-react";
-import { db, getDeviceId, type Role, type Staff } from "../../db/db";
-import { logDrawerOpen, saveStaff, updateShop } from "../../db/actions";
+import { db, getDeviceId, getMeta, setMeta, type Role, type Staff } from "../../db/db";
+import { logAudit, logDrawerOpen, saveStaff, updateShop } from "../../db/actions";
 import { DEFAULT_DISCOUNT_MAX, PERM_LIST, permSummary } from "../../lib/perms";
 import { useApproval } from "../../components/OwnerApproval";
 import { syncNow, useSyncState } from "../../db/sync";
 import { useSession } from "../../lib/session";
 import { cedi, fmtDate, fmtDateTime, initials } from "../../lib/format";
-import { OWNER_NAME, OWNER_PHONE, PLANS } from "../../lib/config";
+import { EXTRA_DEVICE_FEE, OWNER_NAME, OWNER_PHONE, PLANS } from "../../lib/config";
+import { autoLabel, checkDevice, removeDevice, useDeviceStatus, type DeviceRow } from "../../lib/devices";
 import { supabase } from "../../lib/supabase";
 import { connectPrinter, connectedName, defaultPrinterSettings, disconnectPrinter, getPrinterSettings, onPrinterChange, openCashDrawer, printTestPage, savePrinterSettings, support, type PrinterKind, type PrinterSettings } from "../../hardware/printer";
 import { useBarcodeScanner } from "../../hardware/scanner";
 import { getAskQty, saveAskQty, type AskQty } from "../../components/QtyPrompt";
 import { Badge, Button, Field, Modal, PageHeader, Toggle, useToast } from "../../components/ui";
 
-type Tab = "shop" | "printer" | "plan" | "privacy" | "device";
+type Tab = "shop" | "printer" | "plan" | "devices" | "privacy" | "device";
 
 export default function Settings() {
   const [params] = useSearchParams();
@@ -29,8 +30,9 @@ export default function Settings() {
     { k: "shop", label: "Shop & receipt", icon: Store },
     { k: "printer", label: "Printer & scanner", icon: Printer },
     { k: "plan", label: "Subscription", icon: CalendarClock },
+    { k: "devices", label: "Devices", icon: MonitorSmartphone },
     { k: "privacy", label: "Privacy & security", icon: ShieldCheck },
-    { k: "device", label: "This device", icon: MonitorSmartphone },
+    { k: "device", label: "This device", icon: Cpu },
   ];
   return (
     <div className="mx-auto max-w-6xl p-4 lg:p-8">
@@ -47,6 +49,7 @@ export default function Settings() {
           {tab === "shop" && <ShopTab />}
           {tab === "printer" && <PrinterTab />}
           {tab === "plan" && <PlanTab />}
+          {tab === "devices" && <DevicesTab />}
           {tab === "privacy" && <PrivacyTab />}
           {tab === "device" && <DeviceTab />}
         </div>
@@ -58,7 +61,7 @@ export default function Settings() {
 function ShopTab() {
   const { shop, can } = useSession();
   const toast = useToast();
-  const [f, setF] = useState(() => ({ name: shop?.name ?? "", phone: shop?.phone ?? "", address: shop?.address ?? "", receipt_header: shop?.receipt_header ?? "", receipt_footer: shop?.receipt_footer ?? "", receipt_width: shop?.receipt_width ?? 58 }));
+  const [f, setF] = useState(() => ({ name: shop?.name ?? "", phone: shop?.phone ?? "", whatsapp: shop?.whatsapp ?? "", address: shop?.address ?? "", receipt_header: shop?.receipt_header ?? "", receipt_footer: shop?.receipt_footer ?? "", receipt_width: shop?.receipt_width ?? 58, momo_ref_required: !!shop?.momo_ref_required }));
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
   return (
     <div className="card p-6">
@@ -67,6 +70,8 @@ function ShopTab() {
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <Field label="Shop name" value={f.name} onChange={set("name")} />
         <Field label="Phone / MoMo number" value={f.phone} onChange={set("phone")} />
+        <Field className="sm:col-span-2" label="Owner's WhatsApp (for the end-of-day summary)" inputMode="tel" value={f.whatsapp} onChange={set("whatsapp")} placeholder="e.g. 0241234567"
+          hint="Cashiers can send you their day's summary on WhatsApp from My shift. Not printed on receipts." />
         <Field className="sm:col-span-2" label="Address" value={f.address} onChange={set("address")} placeholder="e.g. Shop 14, Market Circle, Takoradi" />
         <Field className="sm:col-span-2" label="Receipt header line" value={f.receipt_header} onChange={set("receipt_header")} placeholder="e.g. Opposite Takoradi Mall" />
         <Field className="sm:col-span-2" label="Receipt footer message" value={f.receipt_footer} onChange={set("receipt_footer")} />
@@ -82,8 +87,19 @@ function ShopTab() {
           </div>
         </div>
       </div>
+      <div className="mt-5 rounded-2xl bg-gold-50/60 p-4 ring-1 ring-gold-100">
+        <span className="label">MoMo payments: transaction ID</span>
+        <p className="-mt-1 mb-3 text-xs text-navy-500">The ID in the MoMo SMS (e.g. 52345678901). With it you can match every MoMo sale to your MoMo statement.</p>
+        <div className="grid grid-cols-2 gap-2">
+          {([[false, "Optional", "Cashier may type it"], [true, "Required", "Can't finish a MoMo sale without it"]] as const).map(([v, t, d]) => (
+            <button key={t} onClick={() => setF((x) => ({ ...x, momo_ref_required: v }))} className={clsx("rounded-xl border-2 p-3 text-left transition", f.momo_ref_required === v ? "border-sea-400 bg-white" : "border-transparent bg-white/60 hover:border-navy-200")}>
+              <div className="font-bold text-navy-900">{t}</div><div className="text-xs text-navy-400">{d}</div>
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="mt-6 flex justify-end">
-        <Button disabled={!can("owner")} onClick={async () => { await updateShop(f); toast("Shop details saved"); }}>Save changes</Button>
+        <Button disabled={!can("owner")} onClick={async () => { await updateShop({ ...f, whatsapp: f.whatsapp.replace(/[^\d+]/g, "").slice(0, 20) || null }); toast("Shop details saved"); }}>Save changes</Button>
       </div>
       {!can("owner") && <p className="mt-2 text-right text-xs text-navy-400">Only the owner can change shop details.</p>}
     </div>
@@ -278,6 +294,7 @@ function PlanTab() {
             <span className="chip bg-white/10 text-sea-200">{plan.name} plan</span>
             <div className="mt-3 font-display text-4xl font-extrabold">{cedi(shop.monthly_fee)}<span className="text-base font-semibold text-navy-300"> / month</span></div>
             <p className="mt-1 text-sm text-navy-200">Paid in cash to {OWNER_NAME}. {plan.blurb}.</p>
+            <p className="mt-1 text-xs text-navy-300">{plan.tills} device{plan.tills === 1 ? "" : "s"}{shop.extra_devices ? ` + ${shop.extra_devices} extra` : ""} · {plan.staff} staff PINs · extra device GH₵{EXTRA_DEVICE_FEE}/month each</p>
           </div>
           <div className="rounded-2xl bg-white/10 p-4 text-right ring-1 ring-white/10">
             <div className="text-xs font-semibold uppercase tracking-wider text-navy-300">Paid until</div>
@@ -303,6 +320,91 @@ function PlanTab() {
           </ul>
         )}
       </div>
+    </div>
+  );
+}
+
+function DevicesTab() {
+  const { shop, mode, staff } = useSession();
+  const status = useDeviceStatus();
+  const toast = useToast();
+  const [busy, setBusy] = useState("");
+  const [name, setName] = useState("");
+  const [removing, setRemoving] = useState<DeviceRow | null>(null);
+  useEffect(() => { void getMeta<string>("deviceName", "").then(setName); if (mode === "cloud") void checkDevice(true); }, [mode]);
+  if (!shop) return null;
+  const plan = PLANS[shop.plan];
+  const extra = shop.extra_devices ?? 0;
+  const limit = plan.tills + extra;
+  const list = status?.devices ?? [];
+  const isOwner = staff?.role === "owner";
+  const wa = `https://wa.me/${OWNER_PHONE}?text=${encodeURIComponent(`Hello, ${shop.name} (${shop.code}) wants one more TaadiPOS device (GH₵${EXTRA_DEVICE_FEE}/month).`)}`;
+  return (
+    <div className="space-y-5">
+      <div className="card p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold">Devices using this shop</h2>
+            <p className="text-sm text-navy-400">Every phone, tablet or laptop signed in with the shop login uses one slot. The owner's own phone counts too.</p>
+          </div>
+          <div className="rounded-2xl bg-navy-950 px-4 py-2.5 text-center text-white">
+            <div className="font-display text-2xl font-extrabold tabular">{mode === "cloud" ? list.length : "–"} <span className="text-base text-navy-300">of {limit}</span></div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-gold-300">in use</div>
+          </div>
+        </div>
+        <p className="mt-3 text-sm text-navy-600"><b>{plan.name}</b> plan: {plan.tills} device{plan.tills === 1 ? "" : "s"}{extra ? <> + {extra} extra (GH₵{EXTRA_DEVICE_FEE * extra}/month)</> : null}.</p>
+        {mode !== "cloud" ? (
+          <p className="mt-4 rounded-xl bg-navy-50 p-3 text-sm text-navy-500">In the demo, devices aren't counted. In a real shop, each phone or laptop that signs in takes a slot.</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-navy-50 rounded-2xl ring-1 ring-navy-100">
+            {list.map((d) => (
+              <li key={d.install_id} className="flex items-center gap-3 p-3">
+                <span className={clsx("grid size-10 shrink-0 place-items-center rounded-xl", d.me ? "bg-sea-50 text-sea-600" : "bg-navy-50 text-navy-500")}><MonitorSmartphone className="size-5" /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-semibold text-navy-800">{d.label || "Device"}{d.me && <Badge tone="sea" className="ml-2">This device</Badge>}</div>
+                  <div className="text-xs text-navy-400">{d.code ? `Till ${d.code} · ` : ""}since {fmtDate(d.first_seen)} · last used {fmtDateTime(d.last_seen)}</div>
+                </div>
+                {!d.me && isOwner && (status?.removals_left ?? 0) > 0 && <Button size="sm" variant="ghost" className="!text-coral-600" onClick={() => setRemoving(d)}>Remove</Button>}
+              </li>
+            ))}
+            {list.length === 0 && <li className="p-4 text-sm text-navy-400">{navigator.onLine ? "Loading…" : "Connect to the internet to see the list."}</li>}
+          </ul>
+        )}
+        {mode === "cloud" && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-navy-400">
+            <span>{isOwner ? `You can remove ${status?.removals_left ?? 3} more device(s) this month. ` : "Only the owner can remove devices. "}A device not used for 30 days frees its slot by itself.</span>
+            <Button size="sm" variant="outline" loading={busy === "r"} onClick={async () => { setBusy("r"); await checkDevice(true); setBusy(""); }}><RefreshCw className="size-3.5" /> Refresh</Button>
+          </div>
+        )}
+      </div>
+      <div className="card p-6">
+        <h3 className="font-bold">Name this device</h3>
+        <p className="text-sm text-navy-400">So you can tell your devices apart in the list, e.g. "Front counter" or "Auntie Esi's phone".</p>
+        <div className="mt-3 flex gap-2">
+          <input className="input" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder={autoLabel()} />
+          <Button onClick={async () => { await setMeta("deviceName", name.trim()); await checkDevice(true); toast("Saved"); }}>Save</Button>
+        </div>
+      </div>
+      <div className="card flex flex-wrap items-center justify-between gap-4 p-6">
+        <div>
+          <h3 className="font-bold">Need another device?</h3>
+          <p className="text-sm text-navy-400">Add one for GH₵{EXTRA_DEVICE_FEE}/month, or move to a bigger plan ({(Object.keys(PLANS) as (keyof typeof PLANS)[]).map((k) => `${PLANS[k].name} ${PLANS[k].tills}`).join(" · ")}).</p>
+        </div>
+        <a href={wa} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#25D366] px-4 font-semibold text-white">WhatsApp TaadiPOS</a>
+      </div>
+      <Modal open={!!removing} onClose={() => setRemoving(null)} size="sm" title={`Remove ${removing?.label || "device"}?`}
+        footer={<><Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button><Button variant="danger" loading={busy === "x"} onClick={async () => {
+          if (!removing || !staff) return;
+          setBusy("x");
+          try {
+            await removeDevice(removing.install_id);
+            await logAudit({ shop_id: shop.id, actor: { id: staff.id, name: staff.name }, action: "device_removed", summary: `Removed device ${removing.label || ""}${removing.code ? ` (till ${removing.code})` : ""}`, details: { label: removing.label, code: removing.code } });
+            toast("Device removed. It stops working the next time it connects.");
+            setRemoving(null);
+          } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(""); }
+        }}>Remove device</Button></>}>
+        <p className="text-sm text-navy-600">It stops working the next time it connects to the internet. Sales already on it still upload. Use this for a lost phone or an old laptop.</p>
+      </Modal>
     </div>
   );
 }

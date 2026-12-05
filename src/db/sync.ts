@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { db, getMeta, setMeta, type AuditEntry, type OutboxItem, type Sale, type Shop } from "./db";
 import { supabase } from "../lib/supabase";
 import { learnServerTime } from "../lib/clock";
+import { checkDevice } from "../lib/devices";
 
 /**
  * Sync engine: PUSH queued local changes (outbox) first, then PULL fresh data.
@@ -52,6 +53,7 @@ async function pushOne(item: OutboxItem) {
           id: s.id, receipt_no: s.receipt_no, staff_id: s.staff_id, staff_name: s.staff_name, customer_id: s.customer_id,
           subtotal: s.subtotal, discount: s.discount, total: s.total, paid: s.paid, change_given: s.change_given,
           payment_method: s.payment_method, device_id: s.device_id, created_at: s.created_at, items: s.items,
+          momo_ref: s.momo_ref ?? null,
         },
       }));
       await db.sales.update(s.id, { synced: 1 });
@@ -114,7 +116,7 @@ async function pull(full = false) {
   if (shopRes.error) throw new Error(shopRes.error.message);
   if (shopRes.data) {
     const s = shopRes.data as Shop;
-    const fresh: Shop = { ...s, monthly_fee: Number(s.monthly_fee), receipt_width: (Number(s.receipt_width) === 80 ? 80 : 58) };
+    const fresh: Shop = { ...s, monthly_fee: Number(s.monthly_fee), extra_devices: Number(s.extra_devices ?? 0), receipt_width: (Number(s.receipt_width) === 80 ? 80 : 58) };
     // ONE atomic write, and only when something changed. (Clearing then re-adding made the app think
     // for a split second that there was no shop, which closed any open form, e.g. "Add product".)
     await db.transaction("rw", db.shop, async () => {
@@ -135,6 +137,7 @@ async function pull(full = false) {
       const rows = data.map((r: Record<string, unknown>) => {
         const o = { ...r };
         for (const k of ["price", "cost", "stock", "low_stock", "balance"]) if (k in o) o[k] = Number(o[k]);
+        for (const k of ["pack_size", "pack_price"]) if (o[k] != null) o[k] = Number(o[k]);
         return o;
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -152,7 +155,7 @@ async function pull(full = false) {
       id: s.id as string, shop_id: s.shop_id as string, receipt_no: s.receipt_no as string,
       staff_id: (s.staff_id as string) ?? null, staff_name: (s.staff_name as string) ?? "", customer_id: (s.customer_id as string) ?? null,
       subtotal: Number(s.subtotal), discount: Number(s.discount), total: Number(s.total), paid: Number(s.paid),
-      change_given: Number(s.change_given), payment_method: s.payment_method as Sale["payment_method"],
+      change_given: Number(s.change_given), payment_method: s.payment_method as Sale["payment_method"], momo_ref: (s.momo_ref as string) ?? null,
       status: s.status as Sale["status"], void_reason: (s.void_reason as string) ?? null, device_id: (s.device_id as string) ?? "",
       created_at: s.created_at as string, synced: 1,
       items: ((s.sale_items as Record<string, unknown>[]) ?? []).map((i) => ({
@@ -188,6 +191,7 @@ export async function syncNow(opts: { full?: boolean } = {}) {
   try {
     await push();
     await pull(opts.full);
+    await checkDevice(!!opts.full).catch(() => {}); // plan device limit (never stops sales uploading)
     set({ lastSync: new Date().toISOString(), online: true, error: (await db.outbox.filter((o) => o.attempts > 0).count()) ? state.error : null });
   } catch (e) {
     set({ error: isNetworkError(e) ? null : String((e as Error).message ?? e), online: !isNetworkError(e) });

@@ -6,7 +6,8 @@ import {
   ArrowLeft, Camera, CheckCircle2, Minus, PackageCheck, PackagePlus, Plus, Printer, ScanLine, Search, Trash2, TriangleAlert,
 } from "lucide-react";
 import { db, type Product } from "../../db/db";
-import { adjustStock, saveProduct } from "../../db/actions";
+import { adjustStock, saveProduct, setExpiry } from "../../db/actions";
+import { daysToExpiry, expiryText, hasPack, packName, packNames } from "../../lib/packs";
 import { useSession } from "../../lib/session";
 import { cedi, fmtDate, fmtTime, plainMoney, r2 } from "../../lib/format";
 import { beep } from "../../lib/sound";
@@ -24,7 +25,7 @@ import { CameraModal } from "../app/Sell";
  * Press "Save delivery" once and all stock goes up together.
  * The list is kept on the device, so a power cut halfway through loses nothing.
  */
-interface Line { id: string; qty: number; cost: number }
+interface Line { id: string; qty: number; cost: number; expiry?: string | null }
 interface Flash { kind: "ok" | "new" | "error"; text: string; at: number }
 interface Done { items: number; units: number; value: number; note: string; at: string; rows: { name: string; qty: number; cost: number }[] }
 
@@ -102,6 +103,11 @@ export default function ReceiveStock() {
       if (!p) continue;
       if (r.cost > 0 && r2(r.cost) !== r2(p.cost)) await saveProduct({ ...p, cost: r.cost }, 0, staff.name, { id: staff.id, name: staff.name });
       await adjustStock(p.id, r.qty, "restock", staff.name, note || "Supplier delivery");
+      if (r.expiry) {
+        // The product shows the EARLIEST date still on the shelf. Old stock gone or already expired → the new date.
+        const old = p.expiry && p.stock > 0 && (daysToExpiry(p) ?? -1) >= 0 ? p.expiry : null;
+        await setExpiry(p.id, old && old < r.expiry ? old : r.expiry);
+      }
     }
     setLines([]);
     setSaveOpen(false);
@@ -204,12 +210,19 @@ export default function ReceiveStock() {
                     <div className="text-xs text-navy-400">
                       In stock {r.p.stock} → <b className="text-emerald-600">{r2(r.p.stock + r.qty)}</b> · cost {cedi(r.cost)}
                       {r.cost >= r.p.price && <span className="ml-1 font-bold text-coral-600">· cost is above selling price!</span>}
+                      {hasPack(r.p) && r.qty >= (r.p.pack_size ?? 1) && <span className="ml-1 text-sea-700">· {Math.floor(r.qty / r.p.pack_size!)} {packNames(r.p, Math.floor(r.qty / r.p.pack_size!))}{r.qty % r.p.pack_size! ? ` + ${r2(r.qty % r.p.pack_size!)}` : ""}</span>}
+                      {r.expiry ? <span className={clsx("ml-1", (daysToExpiry({ expiry: r.expiry }) ?? 99) <= 30 ? "font-bold text-coral-600" : "text-navy-500")}>· exp. {fmtDate(r.expiry)}</span>
+                        : <span className="ml-1 text-navy-300">· tap to add expiry date</span>}
                     </div>
                   </button>
                   <div className="flex items-center gap-1.5">
                     <button onClick={() => setQty(r.id, r.qty - 1)} className="grid size-9 place-items-center rounded-lg bg-navy-50 text-navy-600 hover:bg-navy-100"><Minus className="size-4" /></button>
                     <button onClick={() => setEditId(r.id)} className="min-w-14 rounded-lg px-2 py-1.5 text-center font-display text-lg font-extrabold tabular ring-1 ring-navy-100 hover:ring-sea-300">{r.qty}</button>
                     <button onClick={() => setQty(r.id, r.qty + 1)} className="grid size-9 place-items-center rounded-lg bg-navy-50 text-navy-600 hover:bg-navy-100"><Plus className="size-4" /></button>
+                    {hasPack(r.p) && (
+                      <button onClick={() => setQty(r.id, r.qty + r.p.pack_size!)} title={`Add one ${packName(r.p)} (${r.p.pack_size})`}
+                        className="h-9 rounded-lg bg-sea-50 px-2.5 text-xs font-bold text-sea-800 ring-1 ring-sea-200 hover:bg-sea-100">+{packName(r.p)}</button>
+                    )}
                     <button onClick={() => setQty(r.id, 0)} className="ml-1 grid size-9 place-items-center rounded-lg text-navy-300 hover:bg-coral-50 hover:text-coral-600" title="Remove"><Trash2 className="size-4" /></button>
                   </div>
                 </li>
@@ -220,8 +233,8 @@ export default function ReceiveStock() {
       </div>
 
       {editing && (
-        <LineModal key={editing.id} product={editing.p} qty={editing.qty} cost={editing.cost} onClose={() => setEditId(null)}
-          onSave={(qty, cost) => { setLines((ls) => (qty <= 0 ? ls.filter((l) => l.id !== editing.id) : ls.map((l) => (l.id === editing.id ? { ...l, qty: r2(qty), cost: r2(cost) } : l)))); setEditId(null); }} />
+        <LineModal key={editing.id} product={editing.p} qty={editing.qty} cost={editing.cost} expiry={editing.expiry ?? ""} onClose={() => setEditId(null)}
+          onSave={(qty, cost, expiry) => { setLines((ls) => (qty <= 0 ? ls.filter((l) => l.id !== editing.id) : ls.map((l) => (l.id === editing.id ? { ...l, qty: r2(qty), cost: r2(cost), expiry: expiry || null } : l)))); setEditId(null); }} />
       )}
 
       <ProductModal product={newCode ? "new" : null} initialBarcode={newCode ?? undefined} hideOpening categories={categories}
@@ -245,19 +258,34 @@ export default function ReceiveStock() {
   );
 }
 
-function LineModal({ product, qty, cost, onClose, onSave }: { product: Product; qty: number; cost: number; onClose: () => void; onSave: (qty: number, cost: number) => void }) {
+function LineModal({ product, qty, cost, expiry, onClose, onSave }: { product: Product; qty: number; cost: number; expiry: string; onClose: () => void; onSave: (qty: number, cost: number, expiry: string) => void }) {
   const [q, setQ] = useState(String(qty));
   const [c, setC] = useState(String(cost));
+  const [exp, setExp] = useState(expiry);
+  const size = hasPack(product) ? product.pack_size! : 0;
+  const [packs, setPacks] = useState(size && qty % size === 0 ? String(qty / size) : "");
+  const [packCost, setPackCost] = useState(size && cost ? String(r2(cost * size)) : "");
   const nq = Number(q || 0), nc = Number(c || 0);
   const margin = product.price > 0 ? ((product.price - nc) / product.price) * 100 : 0;
+  const save = () => onSave(nq, nc, exp);
   return (
     <Modal open onClose={onClose} size="sm" title={product.name} subtitle={`In stock now: ${product.stock} ${product.unit} · sells at ${cedi(product.price)}`}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={() => onSave(nq, nc)}>Save</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={save}>Save</Button></>}>
       <div className="space-y-3">
-        <Field autoFocus label="Quantity received" inputMode="decimal" value={q} onChange={(e) => setQ(e.target.value.replace(/[^\d.]/g, ""))}
-          onKeyDown={(e) => e.key === "Enter" && onSave(nq, nc)} hint="Tip: for a carton of 24, type 24." />
-        <Field label="Cost price per unit (GH₵)" inputMode="decimal" value={c} onChange={(e) => setC(e.target.value.replace(/[^\d.]/g, ""))}
+        {size > 0 && (
+          <div className="grid grid-cols-2 gap-3 rounded-2xl bg-sea-50/60 p-3">
+            <Field autoFocus label={`Whole ${packNames(product, 2)} (${size} each)`} inputMode="numeric" value={packs}
+              onChange={(e) => { const v = e.target.value.replace(/\D/g, ""); setPacks(v); if (v) setQ(String(r2(Number(v) * size))); }} onKeyDown={(e) => e.key === "Enter" && save()} />
+            <Field label={`Cost per ${packName(product)} (GH₵)`} inputMode="decimal" value={packCost}
+              onChange={(e) => { const v = e.target.value.replace(/[^\d.]/g, ""); setPackCost(v); if (Number(v) > 0) setC(String(Math.round((Number(v) / size) * 10000) / 10000)); }} />
+          </div>
+        )}
+        <Field autoFocus={!size} label={`Quantity received (${product.unit})`} inputMode="decimal" value={q} onChange={(e) => { setQ(e.target.value.replace(/[^\d.]/g, "")); setPacks(""); }}
+          onKeyDown={(e) => e.key === "Enter" && save()} hint={size ? `= ${r2(nq / size)} ${packNames(product, 2)}` : "Tip: for a carton of 24, type 24."} />
+        <Field label="Cost price per unit (GH₵)" inputMode="decimal" value={c} onChange={(e) => { setC(e.target.value.replace(/[^\d.]/g, "")); setPackCost(""); }}
           hint={nc > 0 ? (nc >= product.price ? "Careful: cost is the same as or above the selling price." : `Margin ${margin.toFixed(0)}%. Change it if the supplier's price changed.`) : "What you paid the supplier for one unit"} />
+        <Field label="Expiry date on this delivery (optional)" type="date" value={exp} onChange={(e) => setExp(e.target.value)}
+          hint={exp ? expiryText({ expiry: exp }) : "You'll be warned 30 days before it expires."} />
       </div>
     </Modal>
   );

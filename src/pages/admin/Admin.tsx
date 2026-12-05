@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import clsx from "clsx";
 import { AlertTriangle, Banknote, Building2, FileSignature, Settings2, ShieldAlert, TrendingUp, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
-import { CLOUD_CONFIGURED, PLANS, SUPABASE_ANON_KEY, SUPABASE_URL, type PlanKey } from "../../lib/config";
+import { CLOUD_CONFIGURED, EXTRA_DEVICE_FEE, PLANS, SUPABASE_ANON_KEY, SUPABASE_URL, type PlanKey } from "../../lib/config";
 import { db, type AdminRent, type AdminShop, type Lead } from "../../db/db";
 import { seedAdminDemo } from "../../db/seed";
 import { addDays, cedi, daysBetween, fmtDate, fmtPhone, toISODate, todayISO } from "../../lib/format";
@@ -33,9 +33,12 @@ interface Api extends SalesApi {
   deleteShop(shop: AdminShop, confirmCode: string): Promise<void>;
   loginStatus(): Promise<Map<string, LoginStatus>>;
   setLead(id: string, status: Lead["status"]): Promise<void>;
+  devices(shop: AdminShop): Promise<AdminDevice[]>;
+  removeDevice(shop: AdminShop, installId: string): Promise<void>;
 }
 interface NewShopInput { name: string; code: string; area: string; owner_name: string; phone: string; plan: PlanKey; monthly_fee: number; trial_days: number; email: string }
 interface Creds { email: string; temp_password: string }
+interface AdminDevice { install_id: string; code: string | null; label: string; first_seen: string; last_seen: string; removed_at: string | null; removed_by: string | null }
 interface LoginStatus { email: string; must_change_password: boolean; last_sign_in_at: string | null }
 
 /** Demo only: a fake temporary password in the same style the server makes. */
@@ -69,6 +72,14 @@ const demoApi: Api = {
   },
   async loginStatus() { return new Map(); },
   async setLead(id, status) { await db.leads.update(id, { status }); },
+  async devices() {
+    const t = Date.now();
+    return [
+      { install_id: "demo-1", code: "K7", label: "Front counter · Chrome", first_seen: new Date(t - 40 * 864e5).toISOString(), last_seen: new Date(t - 600e3).toISOString(), removed_at: null, removed_by: null },
+      { install_id: "demo-2", code: "P3", label: "Android phone · Chrome", first_seen: new Date(t - 12 * 864e5).toISOString(), last_seen: new Date(t - 3 * 3600e3).toISOString(), removed_at: null, removed_by: null },
+    ];
+  },
+  async removeDevice() { /* demo */ },
 };
 
 const cloudApi = (sb: SupabaseClient): Api => {
@@ -97,6 +108,12 @@ const cloudApi = (sb: SupabaseClient): Api => {
       return new Map(((data ?? []) as (LoginStatus & { shop_id: string })[]).map((r) => [r.shop_id, r]));
     },
     async setLead(id, status) { ok(await sb.from("leads").update({ status }).eq("id", id)); },
+    async devices(shop) {
+      const { data, error } = await sb.from("shop_devices").select("install_id,code,label,first_seen,last_seen,removed_at,removed_by").eq("shop_id", shop.id).order("last_seen", { ascending: false }).limit(50);
+      if (error) return [];
+      return data as AdminDevice[];
+    },
+    async removeDevice(shop, installId) { ok(await sb.rpc("admin_remove_device", { p_shop: shop.id, p_install: installId })); },
     async salesOverview(from, to) {
       const { data, error } = await sb.rpc("admin_sales_overview", { p_from: from, p_to: to });
       if (error) throw new Error(error.message);
@@ -387,7 +404,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
       </main>
 
       <PayModal shop={pay} onClose={() => setPay(null)} onSave={async (amount, months, by, note) => { await api.recordRent(pay!, amount, months, by, note); toast("Rent recorded. Till extended."); void load(); }} />
-      <EditShop shop={edit} login={edit ? logins.get(edit.id) : undefined} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }}
+      <EditShop api={api} shop={edit} login={edit ? logins.get(edit.id) : undefined} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }}
         onReset={() => { setResetFor(edit); setEdit(null); }}
         onDelete={async (code) => { const n = edit!.name; await api.deleteShop(edit!, code); setEdit(null); toast(`${n} deleted`); void load(); }} />
       <CreateShop open={create} source={source} onClose={() => setCreate(false)} onSave={async (i) => {
@@ -450,12 +467,13 @@ function PayModal({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: 
   );
 }
 
-function EditShop({ shop, login, onClose, onSave, onReset, onDelete }: { shop: AdminShop | null; login?: LoginStatus; onClose: () => void; onSave: (p: Partial<AdminShop>) => Promise<void>; onReset: () => void; onDelete: (code: string) => Promise<void> }) {
+function EditShop({ api, shop, login, onClose, onSave, onReset, onDelete }: { api: Api; shop: AdminShop | null; login?: LoginStatus; onClose: () => void; onSave: (p: Partial<AdminShop>) => Promise<void>; onReset: () => void; onDelete: (code: string) => Promise<void> }) {
   const [f, setF] = useState<Partial<AdminShop>>({});
-  useEffect(() => { if (shop) setF({ name: shop.name, area: shop.area, owner_name: shop.owner_name, phone: shop.phone, plan: shop.plan, monthly_fee: shop.monthly_fee, grace_days: shop.grace_days, paid_until: shop.paid_until }); }, [shop]);
+  useEffect(() => { if (shop) setF({ name: shop.name, area: shop.area, owner_name: shop.owner_name, phone: shop.phone, plan: shop.plan, monthly_fee: shop.monthly_fee, grace_days: shop.grace_days, paid_until: shop.paid_until, extra_devices: shop.extra_devices ?? 0 }); }, [shop]);
   if (!shop) return null;
+  const fee = (plan: PlanKey, extra: number) => PLANS[plan].fee + EXTRA_DEVICE_FEE * extra;
   return (
-    <Modal open onClose={onClose} size="lg" title={shop.name} subtitle={`Code ${shop.code}${login ? ` · login ${login.email}` : ""}`} footer={<Button onClick={async () => { await onSave({ ...f, monthly_fee: Number(f.monthly_fee), grace_days: Number(f.grace_days) }); onClose(); }}>Save changes</Button>}>
+    <Modal open onClose={onClose} size="lg" title={shop.name} subtitle={`Code ${shop.code}${login ? ` · login ${login.email}` : ""}`} footer={<Button onClick={async () => { await onSave({ ...f, monthly_fee: Number(f.monthly_fee), grace_days: Number(f.grace_days), extra_devices: Number(f.extra_devices ?? 0) }); onClose(); }}>Save changes</Button>}>
       <div className="mb-5 grid gap-2 sm:grid-cols-2">
         <button onClick={onReset} className="flex items-start gap-3 rounded-2xl p-3 text-left ring-1 ring-navy-100 hover:bg-navy-50/60">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gold-100 text-gold-700"><KeyRound className="size-4" /></span>
@@ -473,16 +491,51 @@ function EditShop({ shop, login, onClose, onSave, onReset, onDelete }: { shop: A
         <Field label="Owner" value={f.owner_name ?? ""} onChange={(e) => setF({ ...f, owner_name: e.target.value })} />
         <Field label="Phone" value={f.phone ?? ""} onChange={(e) => setF({ ...f, phone: e.target.value })} />
         <label className="block"><span className="label">Plan</span>
-          <select className="input" value={f.plan} onChange={(e) => { const p = e.target.value as PlanKey; setF({ ...f, plan: p, monthly_fee: PLANS[p].fee }); }}>
-            {(Object.keys(PLANS) as PlanKey[]).map((k) => <option key={k} value={k}>{PLANS[k].name}</option>)}
+          <select className="input" value={f.plan} onChange={(e) => { const p = e.target.value as PlanKey; setF({ ...f, plan: p, monthly_fee: fee(p, Number(f.extra_devices ?? 0)) }); }}>
+            {(Object.keys(PLANS) as PlanKey[]).map((k) => <option key={k} value={k}>{PLANS[k].name} · {PLANS[k].tills} device{PLANS[k].tills === 1 ? "" : "s"}</option>)}
           </select>
         </label>
+        <Field label={`Extra devices (GH₵${EXTRA_DEVICE_FEE}/month each)`} inputMode="numeric" value={String(f.extra_devices ?? 0)}
+          onChange={(e) => { const n = Math.min(50, Math.max(0, Number(e.target.value.replace(/\D/g, "") || 0))); setF({ ...f, extra_devices: n, monthly_fee: fee((f.plan ?? shop.plan) as PlanKey, n) }); }}
+          hint={`Allowed: ${PLANS[(f.plan ?? shop.plan) as PlanKey].tills + Number(f.extra_devices ?? 0)} devices`} />
         <Field label="Monthly fee (GH₵)" inputMode="decimal" value={String(f.monthly_fee ?? "")} onChange={(e) => setF({ ...f, monthly_fee: Number(e.target.value) })} />
         <Field label="Grace days before lock" inputMode="numeric" value={String(f.grace_days ?? "")} onChange={(e) => setF({ ...f, grace_days: Number(e.target.value) })} />
         <Field label="Paid until (manual fix)" type="date" value={f.paid_until ?? ""} onChange={(e) => setF({ ...f, paid_until: e.target.value })} />
       </div>
+      <ShopDevices api={api} shop={shop} limit={PLANS[(f.plan ?? shop.plan) as PlanKey].tills + Number(f.extra_devices ?? 0)} />
       <DeleteShopSection shop={shop} onDelete={onDelete} />
     </Modal>
+  );
+}
+
+/** Which phones / laptops use this shop's login. Admin can remove any of them (no monthly limit). */
+function ShopDevices({ api, shop, limit }: { api: Api; shop: AdminShop; limit: number }) {
+  const toast = useToast();
+  const [list, setList] = useState<AdminDevice[] | null>(null);
+  const load = useCallback(() => { void api.devices(shop).then(setList); }, [api, shop]);
+  useEffect(load, [load]);
+  const active = (list ?? []).filter((d) => !d.removed_at && Date.now() - new Date(d.last_seen).getTime() < 30 * 864e5);
+  return (
+    <div className="mt-6 rounded-2xl p-4 ring-1 ring-navy-100">
+      <div className="flex items-center justify-between gap-2">
+        <b className="text-sm">Devices in use</b>
+        <Badge tone={active.length > limit ? "coral" : active.length === limit ? "gold" : "green"}>{active.length} of {limit}</Badge>
+      </div>
+      {list === null ? <p className="mt-2 text-xs text-navy-400">Loading…</p> : active.length === 0 ? <p className="mt-2 text-xs text-navy-400">No device has signed in since this was switched on.</p> : (
+        <ul className="mt-2 divide-y divide-navy-50 text-sm">
+          {active.map((d) => (
+            <li key={d.install_id} className="flex items-center gap-2 py-2">
+              <div className="min-w-0 flex-1"><div className="truncate font-semibold">{d.label || "Device"}{d.code ? ` · till ${d.code}` : ""}</div><div className="text-xs text-navy-400">Last used {fmtDate(d.last_seen)} · since {fmtDate(d.first_seen)}</div></div>
+              <Button size="sm" variant="ghost" className="!text-coral-600" onClick={async () => {
+                if (!confirm(`Remove "${d.label || "this device"}" from ${shop.name}? It stops working the next time it connects.`)) return;
+                try { await api.removeDevice(shop, d.install_id); toast("Device removed"); load(); } catch (e) { toast((e as Error).message, "error"); }
+              }}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[11px] text-navy-400">A device unused for 30 days frees its slot by itself. Shops can remove 3 devices a month themselves; you can remove any time.</p>
+    </div>
   );
 }
 

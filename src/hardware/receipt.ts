@@ -1,3 +1,4 @@
+import { itemDisplay } from "../lib/packs";
 import type { Sale, Shop } from "../db/db";
 import { fmtDate, fmtTime, plainMoney } from "../lib/format";
 
@@ -53,8 +54,9 @@ export function buildSaleReceipt(sale: Sale, shop: Shop, opts: { reprint?: boole
   if (sale.customer_name) L.push({ t: `Customer: ${sale.customer_name}` });
   L.push({ hr: true });
   for (const it of sale.items) {
-    wrap(it.name, cols).forEach((t) => L.push({ t }));
-    L.push({ t: twoCols(`  ${it.qty} x ${plainMoney(it.price)}`, plainMoney(it.line_total), cols) });
+    const d = itemDisplay(it);
+    wrap(d.pack ? `${d.name} (${d.unit} of ${d.size})` : d.name, cols).forEach((t) => L.push({ t }));
+    L.push({ t: twoCols(`  ${d.qty}${d.pack ? ` ${d.unit}` : ""} x ${plainMoney(d.each)}`, plainMoney(it.line_total), cols) });
   }
   L.push({ hr: true });
   L.push({ t: twoCols("Subtotal", plainMoney(sale.subtotal), cols) });
@@ -63,6 +65,7 @@ export function buildSaleReceipt(sale: Sale, shop: Shop, opts: { reprint?: boole
   L.push({ hr: true, char: "-" });
   const method = sale.payment_method === "momo" ? "Mobile Money" : "Cash";
   L.push({ t: twoCols("Paid by", method, cols) });
+  if (sale.momo_ref) L.push({ t: twoCols("MoMo ID", sale.momo_ref, cols) });
   if (sale.payment_method === "cash") {
     L.push({ t: twoCols("Cash received", plainMoney(sale.paid), cols) });
     L.push({ t: twoCols("CHANGE", plainMoney(sale.change_given), cols), bold: true });

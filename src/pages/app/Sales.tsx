@@ -1,3 +1,4 @@
+import { itemDisplay } from "../../lib/packs";
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
@@ -23,7 +24,7 @@ export default function Sales() {
   const to = addDays(new Date(day + "T00:00:00"), 1).toISOString();
   const sales = useLiveQuery(() => db.sales.where("created_at").between(from, to).reverse().toArray(), [from, to]) ?? [];
 
-  const rows = sales.filter((s) => (who === "all" || s.staff_id === who) && (method === "all" || s.payment_method === method) && (!q || s.receipt_no.toLowerCase().includes(q.toLowerCase()) || s.items.some((i) => i.name.toLowerCase().includes(q.toLowerCase())) || (s.customer_name ?? "").toLowerCase().includes(q.toLowerCase())));
+  const rows = sales.filter((s) => (who === "all" || s.staff_id === who) && (method === "all" || s.payment_method === method) && (!q || s.receipt_no.toLowerCase().includes(q.toLowerCase()) || (s.momo_ref ?? "").toLowerCase().includes(q.toLowerCase()) || s.items.some((i) => i.name.toLowerCase().includes(q.toLowerCase())) || (s.customer_name ?? "").toLowerCase().includes(q.toLowerCase())));
   const ok = sales.filter((s) => s.status === "completed" && (who === "all" || s.staff_id === who));
   const totals = useMemo(() => ({
     all: ok.reduce((a, s) => a + s.total, 0),
@@ -55,7 +56,7 @@ export default function Sales() {
         <div className="border-b border-navy-100 p-4">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-navy-300" />
-            <input className="input pl-9" placeholder="Search receipt no., product or customer…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input pl-9" placeholder="Search receipt no., product or MoMo ID…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {rows.length === 0 ? <Empty icon={<ReceiptIcon className="size-7" />} title="No sales" text="Nothing sold for this day / filter yet." /> : (
@@ -72,7 +73,7 @@ export default function Sales() {
                       {s.status === "voided" && <Badge tone="coral">Voided</Badge>}
                       {!s.synced && <CloudUpload className="size-3.5 text-gold-500" />}
                     </div>
-                    <div className="truncate text-xs text-navy-400">{fmtTime(s.created_at)} · {s.staff_name} · {s.items.map((i) => `${i.qty}× ${i.name}`).join(", ")}</div>
+                    <div className="truncate text-xs text-navy-400">{fmtTime(s.created_at)} · {s.staff_name} · {s.items.map((i) => { const d = itemDisplay(i); return `${d.qty}${d.pack ? ` ${d.unit}` : ""}× ${d.name}`; }).join(", ")}{s.momo_ref ? ` · MoMo ID ${s.momo_ref}` : ""}</div>
                   </div>
                   <span className={clsx("font-display font-bold tabular", s.status === "voided" && "text-navy-300 line-through")}>{cedi(s.total)}</span>
                 </button>
@@ -104,7 +105,7 @@ export function SaleModal({ sale, onClose }: { sale: Sale | null; onClose: () =>
       <ul className="divide-y divide-navy-50">
         {sale.items.map((i, k) => (
           <li key={k} className="flex justify-between py-2 text-sm">
-            <span><b>{i.qty}×</b> {i.name} <span className="text-navy-400">@ {cedi(i.price)}</span></span>
+            {(() => { const d = itemDisplay(i); return <span><b>{d.qty}{d.pack ? ` ${d.unit}` : ""}×</b> {d.name}{d.pack && <span className="text-navy-400"> ({d.unit} of {d.size})</span>} <span className="text-navy-400">@ {cedi(d.each)}</span></span>; })()}
             <span className="font-semibold tabular">{cedi(i.line_total)}</span>
           </li>
         ))}
@@ -115,6 +116,7 @@ export function SaleModal({ sale, onClose }: { sale: Sale | null; onClose: () =>
         <div className="flex justify-between text-navy-500"><span>Paid ({sale.payment_method})</span><span className="tabular">{cedi(sale.paid)}</span></div>
         {sale.change_given > 0 && <div className="flex justify-between text-navy-500"><span>Change</span><span className="tabular">{cedi(sale.change_given)}</span></div>}
         {sale.customer_name && <div className="flex justify-between text-navy-500"><span>Customer</span><span>{sale.customer_name}</span></div>}
+        {sale.momo_ref && <div className="flex justify-between text-navy-500"><span>MoMo transaction ID</span><span className="font-mono font-semibold text-navy-800">{sale.momo_ref}</span></div>}
       </div>
       {voiding && (
         <div className="mt-5 rounded-2xl bg-coral-50 p-4">

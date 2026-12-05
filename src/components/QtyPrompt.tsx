@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Check, Delete, Minus, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Delete, Minus, Plus, Trash2 } from "lucide-react";
+import { expiryState, expiryText, hasPack, packName, packNames, packPrice } from "../lib/packs";
 import type { Product } from "../db/db";
 import { cedi, r2 } from "../lib/format";
 import { getMeta, setMeta } from "../db/db";
@@ -24,17 +25,23 @@ const LOOSE_PICKS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 10, 20];
  *  base   = how many of this product were in the cart before this scan
  *  qty    = how many this scan adds (starts at 1)
  */
-export function QtyPrompt({ product, base, qty, onQty, onDone, onRemove }: {
+export function QtyPrompt({ product, base, qty, pack = false, onPack, onQty, onDone, onRemove }: {
   product: Product; base: number; qty: number;
+  /** Counting whole crates / packs instead of singles */
+  pack?: boolean; onPack?: (on: boolean) => void;
   onQty: (q: number) => void; onDone: () => void; onRemove: () => void;
 }) {
-  const loose = looseUnit(product.unit);
+  const loose = !pack && looseUnit(product.unit);
+  const each = pack ? packPrice(product) : product.price;
+  const unitWord = pack ? packNames(product, qty) : product.unit;
+  const exp = expiryState(product);
   // What the cashier is typing on the keypad. The first key replaces the starting "1".
   const [typed, setTyped] = useState<string | null>(null);
+  useEffect(() => { setTyped(null); }, [pack]);
   const [pad, setPad] = useState(false); // keypad for other numbers (e.g. 15, 36)
   const shown = typed ?? String(qty);
   const total = base + qty;
-  const left = r2(product.stock - total);
+  const left = r2(product.stock - total * (pack ? product.pack_size ?? 1 : 1));
 
   const set = (q: number) => { setTyped(null); onQty(Math.max(loose ? 0.5 : 1, Math.min(9999, r2(q)))); };
   const key = (k: string) => {
@@ -82,20 +89,36 @@ export function QtyPrompt({ product, base, qty, onQty, onDone, onRemove }: {
       <div className="-mt-1 text-center">
         <div className="text-xs font-bold uppercase tracking-wider text-sea-600">How many?</div>
         <div className="mt-0.5 line-clamp-2 font-display text-xl font-extrabold text-navy-900">{product.name}</div>
-        <div className="text-sm text-navy-400">{cedi(product.price)} each{base > 0 && <> · {base} already in this sale</>}</div>
+        <div className="text-sm text-navy-400">{cedi(each)} {pack ? `per ${packName(product)}` : "each"}{base > 0 && <> · {base} {pack ? packNames(product, base) : ""} already in this sale</>}</div>
       </div>
+      {exp && (
+        <p role="alert" className={clsx("mt-3 flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-bold", exp === "expired" ? "bg-coral-500 text-white" : "bg-gold-50 text-gold-700 ring-1 ring-gold-200")}>
+          <AlertTriangle className="size-4 shrink-0" /> {expiryText(product)}{exp === "expired" ? ". Check the item before selling." : ""}
+        </p>
+      )}
+      {hasPack(product) && onPack && (
+        <div className="mt-3 grid grid-cols-2 gap-1 rounded-2xl bg-navy-50 p-1" role="tablist">
+          {[false, true].map((v) => (
+            <button key={String(v)} role="tab" aria-selected={pack === v} onClick={() => onPack(v)}
+              className={clsx("rounded-xl py-2 text-sm font-bold transition", pack === v ? "bg-white text-navy-900 shadow-sm" : "text-navy-500")}>
+              {v ? `By the ${packName(product)} (${product.pack_size})` : `Single ${product.unit}`}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-4 flex items-center justify-center gap-3">
         <button aria-label="One less" onClick={() => set(qty - (loose && qty <= 1 ? 0.5 : 1))} className="grid size-14 place-items-center rounded-2xl bg-navy-50 text-navy-700 active:scale-95"><Minus className="size-6" /></button>
         <div className={clsx("min-w-[7rem] rounded-2xl border-2 px-4 py-2 text-center", typed !== null ? "border-sea-400 bg-sea-50" : "border-navy-100")}>
           <div data-testid="qty-value" className="font-display text-5xl font-extrabold tabular text-navy-900">{shown || "0"}</div>
-          <div className="text-xs font-semibold text-navy-400">{product.unit}</div>
+          <div className="text-xs font-semibold text-navy-400">{unitWord}</div>
         </div>
         <button aria-label="One more" onClick={() => set(qty + 1)} className="grid size-14 place-items-center rounded-2xl bg-navy-50 text-navy-700 active:scale-95"><Plus className="size-6" /></button>
       </div>
 
       <div className="mt-2 text-center text-sm">
-        <span className="font-display text-lg font-bold tabular text-navy-900">{cedi(r2(qty * product.price))}</span>
+        <span className="font-display text-lg font-bold tabular text-navy-900">{cedi(r2(qty * each))}</span>
+        {pack && <span className="ml-2 text-xs text-navy-400">= {r2(qty * (product.pack_size ?? 1))} {product.unit}</span>}
         {left < 0 && <span className="ml-2 rounded-full bg-gold-50 px-2 py-0.5 text-xs font-bold text-gold-700">System shows only {Math.max(0, product.stock)} left</span>}
       </div>
 
@@ -123,7 +146,7 @@ export function QtyPrompt({ product, base, qty, onQty, onDone, onRemove }: {
       </div>}
 
       <button onClick={onDone} className="mt-4 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-navy-900 font-display text-lg font-extrabold text-white active:scale-[0.98]">
-        <Check className="size-6" /> Done · {total} in sale <kbd className="ml-1 rounded bg-white/20 px-1.5 text-xs">↵</kbd>
+        <Check className="size-6" /> Done · {total} {pack ? packNames(product, total) : ""} in sale <kbd className="ml-1 rounded bg-white/20 px-1.5 text-xs">↵</kbd>
       </button>
       <p className="mt-2 text-center text-xs text-navy-400">Just one? Scan the next item. It saves this one by itself.</p>
       <button onClick={onRemove} className="mx-auto mt-2 flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-coral-600 hover:bg-coral-50">

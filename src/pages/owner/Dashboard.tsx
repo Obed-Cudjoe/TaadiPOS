@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Ban, Banknote, BookUser, CalendarClock, ChevronRight, CloudUpload, Coins, Inbox, PackageMinus, PackageX, Percent, Printer, ShieldCheck, ShoppingCart, Tag, TrendingUp, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Ban, Banknote, BookUser, CalendarClock, CalendarX2, ChevronRight, CloudUpload, Coins, Eraser, Inbox, MessageCircle, MonitorX, PackageMinus, PackageX, Percent, Printer, ShieldCheck, ShoppingCart, Tag, TrendingUp, Wallet } from "lucide-react";
+import { expiryState, itemDisplay } from "../../lib/packs";
+import { buildDaySummary, waLink } from "../../lib/summary";
 import { db, type AuditEntry, type Sale } from "../../db/db";
 import { allowed } from "../../lib/perms";
 import { CashCountModal } from "../../components/CashCount";
@@ -59,6 +61,8 @@ export default function Dashboard() {
 
   const out = products.filter((p) => p.active && p.stock <= 0);
   const low = products.filter((p) => p.active && p.stock > 0 && p.stock <= p.low_stock);
+  const expired = products.filter((p) => p.active && p.stock > 0 && expiryState(p) === "expired");
+  const expSoon = products.filter((p) => p.active && p.stock > 0 && expiryState(p) === "soon");
   const shrink = moves.filter((m) => m.reason === "adjust" && m.qty_change < 0);
   const pname = new Map(products.map((p) => [p.id, p.name]));
   const maxDay = Math.max(1, ...d.days.map((x) => x.v));
@@ -69,6 +73,11 @@ export default function Dashboard() {
   const signs = useMemo(() => warningSigns(audit, new Set(staffAll.filter((x) => x.role === "owner").map((x) => x.id))), [audit, staffAll]);
   const counts = audit.filter((a) => a.action === "cash_count").sort((a, b) => b.created_at.localeCompare(a.created_at));
   const lastCount = counts[0];
+  const sendSummary = () => {
+    if (!shop) return;
+    const text = buildDaySummary({ shop, sales: d.todayAll, audit, products, showProfit: seeProfit, ownerIds: new Set(staffAll.filter((x) => x.role === "owner").map((x) => x.id)) });
+    window.open(waLink(shop.whatsapp, text), "_blank", "noopener");
+  };
 
   return (
     <div className="mx-auto max-w-7xl p-4 lg:p-8">
@@ -93,6 +102,8 @@ export default function Dashboard() {
           <div className="flex gap-2">
             <Link to="/app/sell" className="inline-flex h-11 items-center gap-2 rounded-xl bg-sea-500 px-4 text-sm font-bold hover:bg-sea-400"><ShoppingCart className="size-4" /> Open till</Link>
             <Link to="/app/owner/reports" className="inline-flex h-11 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-bold ring-1 ring-white/15 hover:bg-white/15"><Printer className="size-4" /> End of day</Link>
+            <button onClick={sendSummary} title={shop?.whatsapp ? `Send today's summary to ${shop.whatsapp}` : "Send today's summary on WhatsApp"}
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#25D366] px-4 text-sm font-bold hover:bg-[#1fb457]"><MessageCircle className="size-4" /> <span className="hidden sm:inline">WhatsApp</span></button>
           </div>
         </div>
         {/* 7-day mini chart */}
@@ -133,7 +144,7 @@ export default function Dashboard() {
                     <span className="w-12 shrink-0 text-xs font-semibold text-navy-400 tabular">{fmtTime(s.created_at)}</span>
                     <span className="grid size-8 shrink-0 place-items-center rounded-full bg-navy-100 text-[10px] font-bold text-navy-700">{initials(s.staff_name)}</span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{s.items.map((i) => `${i.qty}× ${i.name}`).join(", ")}</div>
+                      <div className="truncate text-sm font-medium">{s.items.map((i) => { const x = itemDisplay(i); return `${x.qty}${x.pack ? ` ${x.unit}` : ""}× ${x.name}`; }).join(", ")}</div>
                       <div className="text-xs text-navy-400">{s.staff_name} · {s.payment_method.toUpperCase()}{s.customer_name ? ` · ${s.customer_name}` : ""}{s.discount > 0 ? ` · discount ${cedi(s.discount)}` : ""}</div>
                     </div>
                     {s.status === "voided" ? <span className="chip bg-coral-50 text-coral-600">Voided</span> : <span className="font-display font-bold tabular">{cedi(s.total)}</span>}
@@ -154,7 +165,7 @@ export default function Dashboard() {
           {isOwner && (
             <ul className="mb-2 space-y-2">
               {signs.map((x) => <Watch key={x.key} icon={x.icon} tone={x.tone} title={x.title} detail={x.detail} to={`/app/owner/activity?type=${x.key}`} />)}
-              {signs.length === 0 && <li className="rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-700">✓ No cancelled sales, price cuts, discounts, stock removals or drawer openings by staff today.</li>}
+              {signs.length === 0 && <li className="rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-700">✓ No cancelled sales, items taken off, price cuts, discounts, stock removals or drawer openings by staff today.</li>}
             </ul>
           )}
           <ul className="space-y-2">
@@ -164,6 +175,9 @@ export default function Dashboard() {
             <Watch icon={<PackageMinus className="size-4" />} tone={shrink.length ? "coral" : "ok"} title={`${shrink.length} stock removal(s)`} detail={shrink.slice(0, 2).map((m) => `${m.staff_name}: ${m.qty_change} ${pname.get(m.product_id) ?? ""}${m.note ? ` (${m.note})` : ""}`).join(" · ") || "No manual stock removals"} to="/app/owner/products" />
             </>}
             <Watch icon={<PackageX className="size-4" />} tone={out.length ? "coral" : low.length ? "gold" : "ok"} title={`${out.length} out of stock · ${low.length} low`} detail={[...out, ...low].slice(0, 3).map((p) => p.name).join(", ") || "Stock looks good"} to="/app/owner/products" />
+            {(expired.length > 0 || expSoon.length > 0) && <Watch icon={<CalendarX2 className="size-4" />} tone={expired.length ? "coral" : "gold"}
+              title={[expired.length && `${expired.length} expired on the shelf`, expSoon.length && `${expSoon.length} expiring within 30 days`].filter(Boolean).join(" · ")}
+              detail={[...expired, ...expSoon].slice(0, 3).map((p) => p.name).join(", ")} to="/app/owner/products?filter=expiry" />}
             {pending > 0 && <Watch icon={<CloudUpload className="size-4" />} tone="gold" title={`${pending} change(s) waiting to upload`} detail="Will upload when internet returns" to="/app/owner/settings" />}
             {rent && <Watch icon={<CalendarClock className="size-4" />} tone={rent.daysLeft < 0 ? "coral" : rent.daysLeft <= 5 ? "gold" : "ok"} title={rent.daysLeft >= 0 ? `TaadiPOS paid · ${rent.daysLeft} day(s) left` : `TaadiPOS rent overdue`} detail={`${cedi(shop?.monthly_fee ?? 0)}/month, cash`} to="/app/owner/settings" />}
           </ul>
@@ -262,6 +276,15 @@ export function warningSigns(audit: AuditEntry[], ownerIds: Set<string>): Sign[]
   if (prod.length) out.push({ key: "product_price", icon: <Tag className="size-4" />, tone: "gold", title: `${plural(prod.length, "product price change", "product price changes")}`, detail: prod.slice(0, 2).map((x) => x.summary).join(" · ") });
   const down = of("stock_down");
   if (down.length) out.push({ key: "stock_down", icon: <PackageMinus className="size-4" />, tone: "coral", title: `Stock lowered on ${down.slice(0, 2).map((x) => `${String(x.details.name ?? "?")} ×${String(x.details.qty ?? "")}`).join(", ")}${down.length > 2 ? ` +${down.length - 2} more` : ""}`, detail: `${cedi(sumAmt(down))} at cost · by ${names(down)}` });
+  const taken = staffDid.filter((a) => a.action === "items_removed" || a.action === "cart_cleared" || a.action === "held_deleted");
+  if (taken.length) {
+    const paid = taken.filter((a) => a.action === "items_removed");
+    out.push({ key: "items_removed", icon: <Eraser className="size-4" />, tone: paid.length ? "coral" : "gold",
+      title: `Items taken off ${plural(taken.length, "sale", "sales")} before payment (${cedi(sumAmt(taken))})`,
+      detail: `${paid.length ? `${paid.length} then paid for the rest · ` : ""}by ${names(taken)}` });
+  }
+  const devOut = of("device_removed");
+  if (devOut.length) out.push({ key: "device_removed", icon: <MonitorX className="size-4" />, tone: "gold", title: `${plural(devOut.length, "device", "devices")} signed out of the shop`, detail: devOut.slice(0, 2).map((x) => x.summary).join(" · ") });
   const drawer = of("drawer_open");
   if (drawer.length) out.push({ key: "drawer_open", icon: <Inbox className="size-4" />, tone: "gold", title: `Cash drawer opened ${plural(drawer.length, "time", "times")} without a sale`, detail: `By ${names(drawer)}` });
   const counts = audit.filter((a) => a.action === "cash_count");

@@ -2,13 +2,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import clsx from "clsx";
 import { useLiveQuery } from "dexie-react-hooks";
-import { AlertTriangle, Clock3, Sparkles, CloudOff, CloudUpload, Crown, Lock, Printer, RefreshCw, ShoppingCart, Wifi } from "lucide-react";
+import { AlertTriangle, Clock3, Sparkles, CloudOff, CloudUpload, Crown, Lock, Megaphone, Printer, RefreshCw, ShoppingCart, Wifi, X } from "lucide-react";
 import { useSession } from "../lib/session";
 import { syncNow, useSyncState } from "../db/sync";
 import { connectedName, onPrinterChange } from "../hardware/printer";
 import { cedi, initials, startOfDay } from "../lib/format";
 import { OWNER_PHONE } from "../lib/config";
 import { applyUpdate, useUpdateReady } from "../lib/pwa";
+import { useAnnouncements } from "../lib/announcements";
 import { db } from "../db/db";
 import { Logo, Modal } from "./ui";
 import { PrinterTab } from "../pages/app/Settings";
@@ -85,6 +86,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <RentBanner />
+        <AnnouncementBanner />
         <UpdateBanner />
         {sync.error && <div className="bg-coral-50 px-4 py-1.5 text-xs font-medium text-coral-700 lg:px-6">{sync.error}</div>}
 
@@ -139,6 +141,27 @@ export function UpdateBanner({ className }: { className?: string }) {
       <Sparkles className="size-4 shrink-0" />
       <span className="min-w-0">A new version of TaadiPOS is ready. Finish what you're doing, then tap Update.</span>
       <button onClick={applyUpdate} className="ml-auto shrink-0 rounded-lg bg-white/15 px-3 py-1 text-xs font-bold hover:bg-white/25">Update now</button>
+    </div>
+  );
+}
+
+/** Messages from TaadiPOS (posted in the admin panel). Newest first; the shop can close each one. */
+export function AnnouncementBanner() {
+  const { mode, shop } = useSession();
+  const { visible, dismiss } = useAnnouncements(mode, shop?.plan);
+  const [open, setOpen] = useState(false);
+  const a = visible[0];
+  if (!a) return null;
+  const tone = a.tone === "warning" ? "bg-coral-50 text-coral-800 ring-coral-200" : a.tone === "new" ? "bg-gold-50 text-navy-900 ring-gold-200" : "bg-sea-50 text-sea-900 ring-sea-200";
+  return (
+    <div data-announcement className={clsx("flex items-start gap-2 px-4 py-2 text-sm ring-1 ring-inset lg:px-6", tone)}>
+      <Megaphone className="mt-0.5 size-4 shrink-0" />
+      <button className="min-w-0 flex-1 text-left" onClick={() => setOpen(!open)} title={a.body ? "Tap to read" : undefined}>
+        <b>{a.title}</b>
+        {a.body && <span className={clsx("ml-1.5 opacity-80", !open && "line-clamp-1 sm:inline")}>{a.body}</span>}
+        {visible.length > 1 && <span className="ml-2 text-xs font-semibold opacity-60">+{visible.length - 1} more</span>}
+      </button>
+      <button onClick={() => { dismiss(a.id); setOpen(false); }} className="shrink-0 rounded-md p-0.5 opacity-60 hover:bg-black/5 hover:opacity-100" title="Close this message" aria-label="Close message"><X className="size-4" /></button>
     </div>
   );
 }

@@ -2,18 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import clsx from "clsx";
-import { AlertTriangle, Banknote, Building2, FileSignature, Settings2, ShieldAlert, TrendingUp, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Banknote, Building2, FileSignature, Gift, HeartPulse, Megaphone, Route, Settings2, ShieldAlert, TrendingUp, CalendarClock, KeyRound, LogOut, MessageCircle, PauseCircle, PlayCircle, Plus, Printer, Search, ShieldCheck, Store, Users, Wallet, PieChart } from "lucide-react";
 import { CLOUD_CONFIGURED, EXTRA_DEVICE_FEE, PLANS, SUPABASE_ANON_KEY, SUPABASE_URL, type PlanKey } from "../../lib/config";
 import { db, type AdminRent, type AdminShop, type Lead } from "../../db/db";
 import { seedAdminDemo } from "../../db/seed";
-import { addDays, cedi, daysBetween, fmtDate, fmtPhone, toISODate, todayISO } from "../../lib/format";
+import { addDays, cedi, fmtDate, fmtPhone, toISODate, todayISO } from "../../lib/format";
 import { uuid } from "../../lib/id";
-import { linesToHtml, twoCols, type RLine } from "../../hardware/receipt";
 import { UpdateBanner } from "../../components/AppShell";
 import { Badge, Button, Empty, Field, Logo, Modal, Segmented, Stat, ToastProvider, useToast } from "../../components/ui";
 import { SalesTab, ago, demoSalesApi, periodRange, type SalesApi, type ShopSalesRow } from "./AdminSales";
 import { DeleteShopSection, HandoverModal, ResetPasswordModal, printAgreement, type Handover } from "./AdminOwnerAccess";
 import { SecondStepForm, TwoStepModal, needsSecondStep } from "./AdminSecurity";
+import { CollectTab, GrowTab, HealthTab, IncomeTab, NewsTab, ReceiptShareModal, addMonths, cloudGrowthApi, demoGrowthApi, healthAlerts, printRentReceipt, shopState, stateBadge, upgradeList, type GrowthApi, type HealthRow, type RentReceipt } from "./AdminGrowth";
 
 /** Separate auth storage so your admin login never mixes with a shop till on the same browser. */
 const adminSb: SupabaseClient | null = CLOUD_CONFIGURED
@@ -21,7 +21,7 @@ const adminSb: SupabaseClient | null = CLOUD_CONFIGURED
   : null;
 
 type Source = "cloud" | "demo";
-interface Api extends SalesApi {
+interface Api extends SalesApi, GrowthApi {
   shops(): Promise<AdminShop[]>;
   rent(): Promise<AdminRent[]>;
   leads(): Promise<Lead[]>;
@@ -36,7 +36,7 @@ interface Api extends SalesApi {
   devices(shop: AdminShop): Promise<AdminDevice[]>;
   removeDevice(shop: AdminShop, installId: string): Promise<void>;
 }
-interface NewShopInput { name: string; code: string; area: string; owner_name: string; phone: string; plan: PlanKey; monthly_fee: number; trial_days: number; email: string }
+interface NewShopInput { name: string; code: string; area: string; owner_name: string; phone: string; plan: PlanKey; monthly_fee: number; trial_days: number; email: string; referred_by: string | null }
 interface Creds { email: string; temp_password: string }
 interface AdminDevice { install_id: string; code: string | null; label: string; first_seen: string; last_seen: string; removed_at: string | null; removed_by: string | null }
 interface LoginStatus { email: string; must_change_password: boolean; last_sign_in_at: string | null }
@@ -44,24 +44,31 @@ interface LoginStatus { email: string; must_change_password: boolean; last_sign_
 /** Demo only: a fake temporary password in the same style the server makes. */
 const demoTemp = () => `Mango-${1000 + Math.floor(Math.random() * 9000)}-Kente`;
 
-const addMonths = (iso: string, m: number) => { const d = new Date(iso + "T00:00:00"); d.setMonth(d.getMonth() + m); return toISODate(d); };
-
 const demoApi: Api = {
   ...demoSalesApi(() => db.adminShops.toArray()),
+  ...demoGrowthApi(() => db.adminShops.toArray()),
   shops: () => db.adminShops.orderBy("name").toArray(),
   rent: () => db.adminRent.orderBy("created_at").reverse().toArray(),
   leads: () => db.leads.orderBy("created_at").reverse().toArray(),
   async recordRent(shop, amount, months, by, note) {
     const start = shop.paid_until > todayISO() ? shop.paid_until : todayISO();
     const end = addMonths(start, months);
-    await db.adminRent.add({ id: uuid(), shop_id: shop.id, amount, months, period_start: start, period_end: end, received_by: by, note, created_at: new Date().toISOString() });
+    await db.adminRent.add({ id: uuid(), shop_id: shop.id, amount, months, period_start: start, period_end: end, received_by: by, note, created_at: new Date().toISOString(), kind: "rent" });
     await db.adminShops.update(shop.id, { paid_until: end, status: "active" });
+    // Same rule as the server (migration 0009): first rent of a referred shop → 1 free month for the referrer
+    const me = await db.adminShops.get(shop.id), ref = me?.referred_by && !me.referral_rewarded_at ? await db.adminShops.get(me.referred_by) : undefined;
+    if (me && ref) {
+      const rs = ref.paid_until > todayISO() ? ref.paid_until : todayISO(), re = addMonths(rs, 1);
+      await db.adminShops.update(me.id, { referral_rewarded_at: new Date().toISOString() });
+      await db.adminRent.add({ id: uuid(), shop_id: ref.id, amount: 0, months: 1, period_start: rs, period_end: re, received_by: "Referral", note: `Free month for bringing ${me.name} to TaadiPOS`, created_at: new Date().toISOString(), kind: "referral" });
+      await db.adminShops.update(ref.id, { paid_until: re });
+    }
   },
   async setStatus(shop, status) { await db.adminShops.update(shop.id, { status }); },
   async updateShop(shop, patch) { await db.adminShops.update(shop.id, patch); },
   async createShop(i) {
     await db.adminShops.add({ id: uuid(), name: i.name, code: i.code, area: i.area, owner_name: i.owner_name, phone: i.phone, plan: i.plan, monthly_fee: i.monthly_fee,
-      paid_until: toISODate(addDays(new Date(), i.trial_days)), grace_days: 3, status: "active", receipt_width: 58, created_at: new Date().toISOString() });
+      paid_until: toISODate(addDays(new Date(), i.trial_days)), grace_days: 3, status: "active", receipt_width: 58, created_at: new Date().toISOString(), referred_by: i.referred_by });
     return { email: i.email || `${i.code.toLowerCase()}@taadipos.com`, temp_password: demoTemp() };
   },
   async resetPassword(shop) { return { email: `${shop.code.toLowerCase()}@taadipos.com`, temp_password: demoTemp() }; },
@@ -93,8 +100,9 @@ const cloudApi = (sb: SupabaseClient): Api => {
     return j;
   };
   return {
+    ...cloudGrowthApi(sb),
     shops: async () => (ok(await sb.from("shops").select("*").order("name")) as AdminShop[]).map((s) => ({ ...s, monthly_fee: Number(s.monthly_fee) })),
-    rent: async () => (ok(await sb.from("rent_payments").select("*").order("created_at", { ascending: false }).limit(500)) as AdminRent[]).map((r) => ({ ...r, amount: Number(r.amount) })),
+    rent: async () => (ok(await sb.from("rent_payments").select("*").order("created_at", { ascending: false }).limit(3000)) as AdminRent[]).map((r) => ({ ...r, amount: Number(r.amount) })),
     leads: async () => ok(await sb.from("leads").select("*").order("created_at", { ascending: false }).limit(200)) as Lead[],
     async recordRent(shop, amount, months, by, note) { ok(await sb.rpc("admin_record_rent", { p_shop: shop.id, p_amount: amount, p_months: months, p_received_by: by, p_note: note })); },
     async setStatus(shop, status) { ok(await sb.from("shops").update({ status }).eq("id", shop.id)); },
@@ -208,24 +216,17 @@ function AdminLogin({ onCloud, onDemo }: { onCloud: () => void; onDemo: () => vo
   );
 }
 
-type ShopState = "active" | "due" | "grace" | "locked";
-const shopState = (s: AdminShop): { state: ShopState; days: number } => {
-  const days = daysBetween(todayISO(), s.paid_until);
-  if (s.status === "suspended" || days + s.grace_days < 0) return { state: "locked", days };
-  if (days < 0) return { state: "grace", days };
-  if (days <= 5) return { state: "due", days };
-  return { state: "active", days };
-};
-const stateBadge: Record<ShopState, { tone: "green" | "gold" | "coral" | "slate"; label: string }> = {
-  active: { tone: "green", label: "Paid" }, due: { tone: "gold", label: "Due soon" }, grace: { tone: "coral", label: "Overdue" }, locked: { tone: "slate", label: "Locked" },
-};
+type Tab = "shops" | "collect" | "income" | "sales" | "health" | "grow" | "news" | "payments" | "leads";
 
 function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: () => void }) {
   const toast = useToast();
   const [shops, setShops] = useState<AdminShop[]>([]);
   const [rent, setRent] = useState<AdminRent[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [tab, setTab] = useState<"shops" | "sales" | "payments" | "leads">("shops");
+  const [tab, setTab] = useState<Tab>("shops");
+  const [health, setHealth] = useState<Map<string, HealthRow>>(new Map());
+  const [healthErr, setHealthErr] = useState("");
+  const [receipt, setReceipt] = useState<RentReceipt | null>(null);
   const [mfaOpen, setMfaOpen] = useState(false);
   const [mfaOn, setMfaOn] = useState<boolean | null>(null);
   const [today, setToday] = useState<Map<string, ShopSalesRow>>(new Map());
@@ -242,6 +243,8 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
   const load = useCallback(async () => {
     try { const [a, b, c, d] = await Promise.all([api.shops(), api.rent(), api.leads(), api.loginStatus()]); setShops(a); setRent(b); setLeads(c); setLogins(d); }
     catch (e) { toast((e as Error).message, "error"); }
+    try { setHealth(new Map((await api.health()).map((h) => [h.shop_id, h]))); setHealthErr(""); }
+    catch (e) { setHealthErr(/admin_shop_health|schema cache|does not exist/i.test((e as Error).message) ? "run migration 0009 in Supabase" : (e as Error).message); }
   }, [api, toast]);
   useEffect(() => { void load(); }, [load]);
   const loadSales = useCallback(async () => {
@@ -269,6 +272,11 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
   }, [shops, rent, month]);
 
   const shopName = new Map(shops.map((s) => [s.id, s.name]));
+  const alerts = useMemo(() => healthAlerts(shops, health, monthSales, logins), [shops, health, monthSales, logins]);
+  const upgrades = useMemo(() => upgradeList(shops, health, monthSales), [shops, health, monthSales]);
+  const roundCount = shops.filter((s) => shopState(s).days <= 0).length;
+  const brought = (id: string) => shops.filter((x) => x.referred_by === id).length;
+  const tabLabel = (Icon: typeof Store, text: string, n?: number, hot?: boolean) => <span className="flex items-center gap-1.5 whitespace-nowrap"><Icon className="size-4" />{text}{n ? <span className={clsx("rounded-full px-1.5 text-[11px] font-bold", hot ? "bg-coral-500 text-white" : "bg-navy-200/70 text-navy-700")}>{n}</span> : null}</span>;
   const rows = shops.filter((s) => !q || `${s.name} ${s.area} ${s.owner_name} ${s.code} ${s.phone}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => a.paid_until.localeCompare(b.paid_until));
 
@@ -276,19 +284,19 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
     <div className="min-h-dvh bg-[#F3F6F9]">
       <UpdateBanner />
       <header className="bg-ocean text-white">
-        <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-4 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-4 sm:gap-4 lg:px-8">
           <Logo light />
-          <span className="chip bg-white/10 text-sea-200">Admin</span>
-          {source === "demo" && <span className="chip bg-gold-400/20 text-gold-200">Demo data</span>}
-          <div className="ml-auto flex gap-2">
-            <Button variant="gold" size="sm" onClick={() => setCreate(true)}><Plus className="size-4" /> New shop</Button>
+          <span className="chip hidden bg-white/10 text-sea-200 sm:inline-flex">Admin</span>
+          {source === "demo" && <span className="chip hidden bg-gold-400/20 text-gold-200 sm:inline-flex">Demo data</span>}
+          <div className="ml-auto flex shrink-0 gap-1 sm:gap-2">
+            <Button variant="gold" size="sm" onClick={() => setCreate(true)} aria-label="New shop"><Plus className="size-4" /><span className="hidden sm:inline">New shop</span></Button>
             {source === "cloud" && <button onClick={() => setMfaOpen(true)} className={clsx("rounded-lg p-2 hover:bg-white/10", mfaOn === false ? "text-gold-300 hover:text-gold-200" : "text-navy-200 hover:text-white")} title="2-step login">{mfaOn === false ? <ShieldAlert className="size-5" /> : <ShieldCheck className="size-5" />}</button>}
             {source === "cloud" && <button onClick={() => setPwOpen(true)} className="rounded-lg p-2 text-navy-200 hover:bg-white/10 hover:text-white" title="Change password"><KeyRound className="size-5" /></button>}
             <button onClick={onExit} className="rounded-lg p-2 text-navy-200 hover:bg-white/10 hover:text-white" title="Sign out"><LogOut className="size-5" /></button>
           </div>
         </div>
         <div className="mx-auto max-w-7xl px-4 pb-6 pt-2 lg:px-8">
-          <h1 className="font-display text-3xl font-extrabold">Akwaaba, boss</h1>
+          <h1 className="font-display text-3xl font-extrabold">Akwaaba, boss {source === "demo" && <span className="chip align-middle text-xs bg-gold-400/20 text-gold-200 sm:hidden">Demo data</span>}</h1>
           <p className="text-sm text-navy-200">{kpi.overdue ? `${kpi.overdue} shop(s) need a visit to collect rent.` : "All shops are paid up."} {kpi.due ? `${kpi.due} due in the next 5 days.` : ""}</p>
         </div>
       </header>
@@ -305,12 +313,24 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
           <button onClick={() => setTab("sales")} className="col-span-2 text-left lg:col-span-1"><Stat label="Shop sales today" value={cedi(todayTotal)} sub={`${todayCount} receipts · all shops`} icon={<TrendingUp className="size-5" />} /></button>
           <Stat label="Active shops" value={`${kpi.active} / ${shops.length}`} icon={<Store className="size-5" />} />
           <Stat label="Monthly rent roll" value={cedi(kpi.roll)} sub="If everyone pays" icon={<Wallet className="size-5" />} tone="navy" />
-          <Stat label="Collected this month" value={cedi(kpi.collected)} icon={<Banknote className="size-5" />} tone="gold" />
-          <Stat label="Overdue / locked" value={kpi.overdue} sub="Visit these first" icon={<AlertTriangle className="size-5" />} tone="coral" />
+          <button onClick={() => setTab("income")} className="text-left"><Stat label="Collected this month" value={cedi(kpi.collected)} sub="See income →" icon={<Banknote className="size-5" />} tone="gold" /></button>
+          <button onClick={() => setTab("collect")} className="text-left"><Stat label="Overdue / locked" value={kpi.overdue} sub="Start collection round →" icon={<AlertTriangle className="size-5" />} tone="coral" /></button>
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Segmented value={tab} onChange={setTab} options={[{ value: "shops", label: <span className="flex items-center gap-1.5"><Building2 className="size-4" />Shops</span> }, { value: "sales", label: <span className="flex items-center gap-1.5"><TrendingUp className="size-4" />Sales</span> }, { value: "payments", label: <span className="flex items-center gap-1.5"><Banknote className="size-4" />Rent payments</span> }, { value: "leads", label: <span className="flex items-center gap-1.5"><Users className="size-4" />Leads {leads.filter((l) => l.status === "new").length ? `(${leads.filter((l) => l.status === "new").length})` : ""}</span> }]} />
+          <div className="-mx-4 w-[calc(100%+2rem)] overflow-x-auto px-4 pb-1 scrollbar-thin sm:mx-0 sm:w-auto sm:px-0">
+            <Segmented value={tab} onChange={setTab} className="whitespace-nowrap" options={[
+              { value: "shops", label: tabLabel(Building2, "Shops") },
+              { value: "collect", label: tabLabel(Route, "Collect", roundCount, true) },
+              { value: "income", label: tabLabel(PieChart, "Income") },
+              { value: "sales", label: tabLabel(TrendingUp, "Sales") },
+              { value: "health", label: tabLabel(HeartPulse, "Health", alerts.filter((x) => x.level >= 2).length, true) },
+              { value: "grow", label: tabLabel(ArrowUpCircle, "Grow", upgrades.length) },
+              { value: "news", label: tabLabel(Megaphone, "News") },
+              { value: "payments", label: tabLabel(Banknote, "Rent payments") },
+              { value: "leads", label: tabLabel(Users, "Leads", leads.filter((l) => l.status === "new").length) },
+            ]} />
+          </div>
           {tab === "shops" && (
             <div className="relative ml-auto w-full sm:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-navy-300" />
@@ -349,6 +369,12 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
                       </button>
                     );
                   })()}
+                  {(s.referred_by || brought(s.id) > 0) && (
+                    <p className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-navy-500"><Gift className="size-3.5 text-gold-500" />
+                      {s.referred_by && <span>Referred by <b>{shopName.get(s.referred_by) ?? "a shop"}</b></span>}
+                      {brought(s.id) > 0 && <span className="font-semibold text-gold-600">Brought {brought(s.id)} shop{brought(s.id) === 1 ? "" : "s"}</span>}
+                    </p>
+                  )}
                   {logins.get(s.id)?.must_change_password && (
                     <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-gold-50 px-2.5 py-1.5 text-xs font-semibold text-gold-700 ring-1 ring-gold-200"><KeyRound className="size-3.5" /> Owner hasn't chosen their own password yet</p>
                   )}
@@ -374,7 +400,7 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
             <table className="w-full min-w-[640px] text-sm">
               <thead className="bg-navy-50/60 text-left text-xs font-bold uppercase tracking-wider text-navy-400"><tr><th className="px-4 py-3">Date</th><th className="px-4 py-3">Shop</th><th className="px-4 py-3">Period</th><th className="px-4 py-3">Received by</th><th className="px-4 py-3 text-right">Amount</th></tr></thead>
               <tbody className="divide-y divide-navy-50">
-                {rent.map((r) => <tr key={r.id}><td className="px-4 py-3">{fmtDate(r.created_at)}</td><td className="px-4 py-3 font-semibold">{shopName.get(r.shop_id) ?? "—"}</td><td className="px-4 py-3 text-navy-500">{r.months} mo · {fmtDate(r.period_start)} → {fmtDate(r.period_end)}</td><td className="px-4 py-3 text-navy-500">{r.received_by}</td><td className="px-4 py-3 text-right font-bold tabular">{cedi(r.amount)}</td></tr>)}
+                {rent.map((r) => <tr key={r.id}><td className="px-4 py-3">{fmtDate(r.created_at)}</td><td className="px-4 py-3 font-semibold">{shopName.get(r.shop_id) ?? "—"}</td><td className="px-4 py-3 text-navy-500">{r.months} mo · {fmtDate(r.period_start)} → {fmtDate(r.period_end)}</td><td className="px-4 py-3 text-navy-500">{r.received_by}</td><td className="px-4 py-3 text-right font-bold tabular">{r.kind === "referral" ? <span className="text-gold-600">🎁 FREE</span> : cedi(r.amount)}</td></tr>)}
               </tbody>
             </table>
             {rent.length === 0 && <Empty icon={<Banknote className="size-7" />} title="No rent recorded yet" />}
@@ -382,6 +408,11 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
         )}
 
         {tab === "sales" && <SalesTab api={api} shops={shops} />}
+        {tab === "income" && <IncomeTab shops={shops} rent={rent} />}
+        {tab === "collect" && <CollectTab shops={shops} rent={rent} onPay={setPay} />}
+        {tab === "health" && <HealthTab alerts={alerts} shops={shops} healthErr={healthErr} onManage={setEdit} />}
+        {tab === "grow" && <GrowTab shops={shops} rent={rent} health={health} healthErr={healthErr} monthSales={monthSales} onManage={setEdit} />}
+        {tab === "news" && <NewsTab api={api} shops={shops} />}
 
         {tab === "leads" && (
           <div className="card mt-4 divide-y divide-navy-50">
@@ -403,11 +434,17 @@ function Dashboard({ source, api, onExit }: { source: Source; api: Api; onExit: 
         )}
       </main>
 
-      <PayModal shop={pay} onClose={() => setPay(null)} onSave={async (amount, months, by, note) => { await api.recordRent(pay!, amount, months, by, note); toast("Rent recorded. Till extended."); void load(); }} />
-      <EditShop api={api} shop={edit} login={edit ? logins.get(edit.id) : undefined} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }}
+      <PayModal shop={pay} onClose={() => setPay(null)} onSave={async (amount, months, by, note) => {
+        const s = pay!, start = s.paid_until > todayISO() ? s.paid_until : todayISO();
+        const referrer = s.referred_by && !s.referral_rewarded_at ? shops.find((x) => x.id === s.referred_by) ?? null : null;
+        await api.recordRent(s, amount, months, by, note); toast("Rent recorded. Till extended."); void load();
+        setReceipt({ shop: s, amount, months, start, end: addMonths(start, months), by, at: new Date().toISOString(), referrer });
+      }} />
+      <ReceiptShareModal receipt={receipt} onClose={() => setReceipt(null)} />
+      <EditShop api={api} shops={shops} shop={edit} login={edit ? logins.get(edit.id) : undefined} onClose={() => setEdit(null)} onSave={async (patch) => { await api.updateShop(edit!, patch); toast("Shop updated"); void load(); }}
         onReset={() => { setResetFor(edit); setEdit(null); }}
         onDelete={async (code) => { const n = edit!.name; await api.deleteShop(edit!, code); setEdit(null); toast(`${n} deleted`); void load(); }} />
-      <CreateShop open={create} source={source} onClose={() => setCreate(false)} onSave={async (i) => {
+      <CreateShop open={create} source={source} shops={shops} onClose={() => setCreate(false)} onSave={async (i) => {
         const c = await api.createShop(i); toast("Shop created"); void load();
         setHandover({ shop: { name: i.name, code: i.code, owner_name: i.owner_name, phone: i.phone }, email: c.email, temp_password: c.temp_password, reason: "new" });
       }} />
@@ -432,18 +469,7 @@ function PayModal({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: 
   if (!shop) return null;
   const start = shop.paid_until > todayISO() ? shop.paid_until : todayISO();
   const end = addMonths(start, months);
-  const printReceipt = () => {
-    const cols = 32;
-    const L: RLine[] = [
-      { t: "TaadiPOS", align: "center", bold: true, big: true }, { t: "RENT RECEIPT", align: "center", bold: true }, { hr: true },
-      { t: twoCols("Date", fmtDate(new Date()), cols) }, { t: `Shop: ${shop.name}` }, { t: `Code: ${shop.code}` },
-      { t: twoCols("Months", String(months), cols) }, { t: twoCols("Period", `${fmtDate(start)}`, cols) }, { t: twoCols("to", fmtDate(end), cols) },
-      { hr: true }, { t: twoCols("PAID GHS", Number(amount).toFixed(2), 16), bold: true, big: true }, { hr: true },
-      { t: `Received by: ${by}` }, { t: "Thank you for your business!", align: "center" }, { feed: 3 },
-    ];
-    const w = window.open("", "_blank", "width=380,height=600");
-    if (w) { w.document.write(linesToHtml(L, 58)); w.document.close(); setTimeout(() => w.print(), 300); }
-  };
+  const printReceipt = () => printRentReceipt({ shop, amount: Number(amount), months, start, end, by });
   return (
     <Modal open onClose={onClose} title="Record cash rent" subtitle={`${shop.name} · ${cedi(shop.monthly_fee)}/month`}
       footer={<><Button variant="outline" onClick={printReceipt}><Printer className="size-4" /> Print receipt</Button>
@@ -467,9 +493,9 @@ function PayModal({ shop, onClose, onSave }: { shop: AdminShop | null; onClose: 
   );
 }
 
-function EditShop({ api, shop, login, onClose, onSave, onReset, onDelete }: { api: Api; shop: AdminShop | null; login?: LoginStatus; onClose: () => void; onSave: (p: Partial<AdminShop>) => Promise<void>; onReset: () => void; onDelete: (code: string) => Promise<void> }) {
+function EditShop({ api, shops, shop, login, onClose, onSave, onReset, onDelete }: { api: Api; shops: AdminShop[]; shop: AdminShop | null; login?: LoginStatus; onClose: () => void; onSave: (p: Partial<AdminShop>) => Promise<void>; onReset: () => void; onDelete: (code: string) => Promise<void> }) {
   const [f, setF] = useState<Partial<AdminShop>>({});
-  useEffect(() => { if (shop) setF({ name: shop.name, area: shop.area, owner_name: shop.owner_name, phone: shop.phone, plan: shop.plan, monthly_fee: shop.monthly_fee, grace_days: shop.grace_days, paid_until: shop.paid_until, extra_devices: shop.extra_devices ?? 0 }); }, [shop]);
+  useEffect(() => { if (shop) setF({ name: shop.name, area: shop.area, owner_name: shop.owner_name, phone: shop.phone, plan: shop.plan, monthly_fee: shop.monthly_fee, grace_days: shop.grace_days, paid_until: shop.paid_until, extra_devices: shop.extra_devices ?? 0, referred_by: shop.referred_by ?? null }); }, [shop]);
   if (!shop) return null;
   const fee = (plan: PlanKey, extra: number) => PLANS[plan].fee + EXTRA_DEVICE_FEE * extra;
   return (
@@ -501,6 +527,8 @@ function EditShop({ api, shop, login, onClose, onSave, onReset, onDelete }: { ap
         <Field label="Monthly fee (GH₵)" inputMode="decimal" value={String(f.monthly_fee ?? "")} onChange={(e) => setF({ ...f, monthly_fee: Number(e.target.value) })} />
         <Field label="Grace days before lock" inputMode="numeric" value={String(f.grace_days ?? "")} onChange={(e) => setF({ ...f, grace_days: Number(e.target.value) })} />
         <Field label="Paid until (manual fix)" type="date" value={f.paid_until ?? ""} onChange={(e) => setF({ ...f, paid_until: e.target.value })} />
+        <ReferredByPicker shops={shops} self={shop.id} value={f.referred_by ?? null} onChange={(v) => setF({ ...f, referred_by: v })}
+          locked={!!shop.referral_rewarded_at} />
       </div>
       <ShopDevices api={api} shop={shop} limit={PLANS[(f.plan ?? shop.plan) as PlanKey].tills + Number(f.extra_devices ?? 0)} />
       <DeleteShopSection shop={shop} onDelete={onDelete} />
@@ -565,8 +593,8 @@ function ChangePassword({ open, onClose, onDone }: { open: boolean; onClose: () 
   );
 }
 
-function CreateShop({ open, source, onClose, onSave }: { open: boolean; source: Source; onClose: () => void; onSave: (i: NewShopInput) => Promise<void> }) {
-  const blank: NewShopInput = { name: "", code: "", area: "Takoradi", owner_name: "", phone: "", plan: "standard", monthly_fee: PLANS.standard.fee, trial_days: 14, email: "" };
+function CreateShop({ open, source, shops, onClose, onSave }: { open: boolean; source: Source; shops: AdminShop[]; onClose: () => void; onSave: (i: NewShopInput) => Promise<void> }) {
+  const blank: NewShopInput = { name: "", code: "", area: "Takoradi", owner_name: "", phone: "", plan: "standard", monthly_fee: PLANS.standard.fee, trial_days: 14, email: "", referred_by: null };
   const [f, setF] = useState<NewShopInput>(blank);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -597,6 +625,7 @@ function CreateShop({ open, source, onClose, onSave }: { open: boolean; source: 
         </label>
         <Field label="Monthly fee (GH₵)" value={String(f.monthly_fee)} onChange={set("monthly_fee")} inputMode="decimal" />
         <Field label="Free trial (days)" value={String(f.trial_days)} onChange={set("trial_days")} inputMode="numeric" />
+        <ReferredByPicker shops={shops} value={f.referred_by} onChange={(v) => setF({ ...f, referred_by: v })} />
       </div>
       {source === "cloud" && (
         <>
@@ -608,5 +637,18 @@ function CreateShop({ open, source, onClose, onSave }: { open: boolean; source: 
       )}
       {err && <p className="mt-4 rounded-xl bg-coral-50 p-3 text-sm text-coral-700">{err}</p>}
     </Modal>
+  );
+}
+
+/** Which shop brought this one? That shop gets 1 free month when this shop pays its first rent. */
+function ReferredByPicker({ shops, self, value, onChange, locked }: { shops: AdminShop[]; self?: string; value: string | null; onChange: (v: string | null) => void; locked?: boolean }) {
+  return (
+    <label className="block sm:col-span-2"><span className="label flex items-center gap-1.5"><Gift className="size-3.5 text-gold-500" /> Referred by (optional)</span>
+      <select data-referred-by className="input" value={value ?? ""} disabled={locked} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">Nobody / found us themselves</option>
+        {shops.filter((s) => s.id !== self).map((s) => <option key={s.id} value={s.id}>{s.name} · {s.code}</option>)}
+      </select>
+      <span className="mt-1 block text-xs text-navy-400">{locked ? "The free month was already given, so this can't change." : "That shop gets 1 month free automatically when this shop pays its first rent."}</span>
+    </label>
   );
 }

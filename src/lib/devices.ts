@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { db, getDeviceId, getMeta, setMeta } from "../db/db";
 import { supabase } from "./supabase";
+import { APP_BUILD } from "./version";
 
 /**
  * DEVICE LIMIT per plan (Starter 1 · Standard 2 · Supermarket 5 + extra devices bought at GH₵50/month).
@@ -76,7 +77,7 @@ export async function checkDevice(force = false): Promise<DeviceStatus | null> {
   if (checking) return checking;
   checking = (async () => {
     try {
-      const { data, error } = await supabase!.rpc("device_checkin", { p_install: await getInstallId(), p_code: await getDeviceId(), p_label: await deviceLabel() });
+      const { data, error } = await supabase!.rpc("device_checkin", { p_install: await getInstallId(), p_code: await getDeviceId(), p_label: await deviceLabel(), p_version: APP_BUILD });
       if (error) {
         // Server not updated yet (migration 0008 missing) → never block anyone
         if (/device_checkin|does not exist|schema cache/i.test(error.message)) await save({ ok: true, reason: null, limit: 0, removals_left: 3, devices: [], at: new Date().toISOString() });

@@ -202,6 +202,10 @@ export interface Meta {
 export interface AdminShop extends Shop {
   created_at: string;
   last_payment?: string | null;
+  /** The shop that brought this shop to TaadiPOS (gets a free month when this shop first pays). */
+  referred_by?: string | null;
+  /** When the referring shop got its free month (only once per referred shop). */
+  referral_rewarded_at?: string | null;
 }
 export interface AdminRent {
   id: string;
@@ -213,6 +217,8 @@ export interface AdminRent {
   received_by: string;
   note?: string | null;
   created_at: string;
+  /** rent = cash received · referral = free month (GH₵0) for bringing another shop */
+  kind?: "rent" | "referral";
 }
 export interface Lead {
   id: string;

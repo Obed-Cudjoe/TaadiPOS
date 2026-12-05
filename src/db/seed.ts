@@ -173,25 +173,35 @@ export async function seedDemo() {
 export async function seedAdminDemo() {
   if ((await db.adminShops.count()) > 0) return;
   const now = new Date();
-  const mk = (name: string, code: string, area: string, owner: string, phone: string, plan: AdminShop["plan"], fee: number, paidOffset: number, status: AdminShop["status"] = "active"): AdminShop => ({
+  const mk = (name: string, code: string, area: string, owner: string, phone: string, plan: AdminShop["plan"], fee: number, paidOffset: number, status: AdminShop["status"] = "active", ageMonths = 3): AdminShop => ({
     id: uuid(), name, code, area, owner_name: owner, phone, plan, monthly_fee: fee,
     paid_until: toISODate(addDays(now, paidOffset)), grace_days: 3, status, receipt_width: 58,
-    created_at: addDays(now, -90).toISOString(),
+    created_at: addDays(now, -30 * ageMonths - 5).toISOString(),
   });
   const shops = [
-    mk("Auntie Esi Provisions", "MKC01", "Market Circle", "Esi Arthur", "0244000111", "standard", 200, 19),
-    mk("Blessed Hands Mini Mart", "ANJ02", "Anaji", "Kwame Asante", "0209111222", "supermarket", 350, 4),
-    mk("Effia Cool Pharmacy", "EFF03", "Effia", "Dr. Adjoa Bentil", "0557333444", "standard", 200, -2),
-    mk("Kwesimintsim Cold Store", "KWS04", "Kwesimintsim", "Fiifi Quansah", "0277555666", "starter", 120, -9, "suspended"),
-    mk("Sekondi Fashion Hub", "SEK05", "Sekondi", "Akua Mensah", "0246777888", "starter", 120, 27),
-    mk("Tanokrom Building Supplies", "TNK06", "Tanokrom", "Ebo Taylor", "0505999000", "standard", 200, 11),
+    mk("Auntie Esi Provisions", "MKC01", "Market Circle", "Esi Arthur", "0244000111", "standard", 200, 19, "active", 11),
+    { ...mk("Blessed Hands Mini Mart", "ANJ02", "Anaji", "Kwame Asante", "0209111222", "supermarket", 400, 4, "active", 10), extra_devices: 1 },
+    mk("Effia Cool Pharmacy", "EFF03", "Effia", "Dr. Adjoa Bentil", "0557333444", "standard", 200, -2, "active", 8),
+    mk("Kwesimintsim Cold Store", "KWS04", "Kwesimintsim", "Fiifi Quansah", "0277555666", "starter", 120, -9, "suspended", 6),
+    mk("Sekondi Fashion Hub", "SEK05", "Sekondi", "Akua Mensah", "0246777888", "starter", 120, 27, "active", 4),
+    mk("Tanokrom Building Supplies", "TNK06", "Tanokrom", "Ebo Taylor", "0505999000", "standard", 200, 11, "active", 9),
+    mk("Circle Phone Accessories", "MKC07", "Market Circle", "Yaw Ofori", "0243222333", "starter", 120, -1, "active", 2),
+    mk("Anaji Fresh Pharmacy", "ANJ08", "Anaji", "Mavis Eshun", "0558444555", "standard", 200, 0, "active", 0.5),
   ];
-  const rent: AdminRent[] = shops.flatMap((s) => [1, 2].map((k) => ({
-    id: uuid(), shop_id: s.id, amount: s.monthly_fee, months: 1,
+  const by = (code: string) => shops.find((s) => s.code === code)!;
+  // Referrals: Blessed Hands brought Tanokrom (free month already given);
+  // Auntie Esi brought Anaji Fresh Pharmacy (still on trial: her free month comes when they pay, try it in Collect)
+  Object.assign(by("TNK06"), { referred_by: by("ANJ02").id, referral_rewarded_at: addDays(now, -30 * 9 + 9).toISOString() });
+  Object.assign(by("ANJ08"), { referred_by: by("MKC01").id });
+  const ages: Record<string, number> = { MKC01: 11, ANJ02: 10, EFF03: 8, KWS04: 6, SEK05: 4, TNK06: 9, MKC07: 2, ANJ08: 0 };
+  const rent: AdminRent[] = shops.flatMap((s) => Array.from({ length: ages[s.code] ?? 0 }, (_, i) => i + 1).map((k) => ({
+    id: uuid(), shop_id: s.id, amount: s.monthly_fee, months: 1, kind: "rent" as const,
     period_start: toISODate(addDays(new Date(s.paid_until), -30 * k)),
     period_end: toISODate(addDays(new Date(s.paid_until), -30 * (k - 1))),
-    received_by: "Me", note: "Cash", created_at: addDays(new Date(s.paid_until), -30 * k).toISOString(),
+    received_by: "Me", note: "Cash", created_at: addDays(new Date(s.paid_until), -30 * k - (k % 3)).toISOString(),
   })));
+  rent.push({ id: uuid(), shop_id: by("ANJ02").id, amount: 0, months: 1, kind: "referral", period_start: toISODate(addDays(now, -30 * 9 + 9)), period_end: toISODate(addDays(now, -30 * 8 + 9)),
+    received_by: "Referral", note: "Free month for bringing Tanokrom Building Supplies to TaadiPOS", created_at: addDays(now, -30 * 9 + 9).toISOString() });
   const leads: Lead[] = [
     { id: uuid(), name: "Nana Yaa", phone: "0244556677", business: "Provision shop", area: "Apremdo", message: "I want to see how the scanner works", status: "new", created_at: addDays(now, -1).toISOString() },
     { id: uuid(), name: "Kofi Boateng", phone: "0209988776", business: "Spare parts", area: "Takoradi Harbour", message: "Can it work without internet?", status: "contacted", created_at: addDays(now, -3).toISOString() },

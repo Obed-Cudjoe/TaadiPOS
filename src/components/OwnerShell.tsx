@@ -5,7 +5,7 @@ import { BarChart3, KeyRound, Crown, ShieldCheck, LayoutDashboard, Lock, Menu, P
 import { useSession } from "../lib/session";
 import { useSyncState } from "../db/sync";
 import { initials } from "../lib/format";
-import { BrandMark, RentBanner, SyncPill, UpdateBanner } from "./AppShell";
+import { AnnouncementBanner, BrandMark, RentBanner, SyncPill, UpdateBanner } from "./AppShell";
 
 /**
  * OWNER PANEL shell — for shop owners & managers. Different look (navy + gold) and different
@@ -85,6 +85,7 @@ export function OwnerShell({ children }: { children: ReactNode }) {
         </header>
 
         <RentBanner />
+        <AnnouncementBanner />
         {pwState === "suggested" && staff?.role === "owner" && (
           <Link to="/app/owner/settings?tab=privacy" className="flex items-center gap-2 bg-gold-100 px-4 py-2 text-sm font-semibold text-gold-700 lg:px-8">
             <KeyRound className="size-4 shrink-0" /> TaadiPOS set up your password. Choose your own so only you know it. <span className="ml-auto underline">Choose now</span>

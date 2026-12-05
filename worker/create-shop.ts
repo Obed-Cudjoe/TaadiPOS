@@ -15,7 +15,7 @@ export type { Env } from "./admin";
 
 interface Body {
   name: string; code: string; area?: string; owner_name?: string; phone?: string;
-  plan: "starter" | "standard" | "supermarket"; monthly_fee: number; trial_days: number; email: string;
+  plan: "starter" | "standard" | "supermarket"; monthly_fee: number; trial_days: number; email: string; referred_by?: string | null;
 }
 
 export async function createShop(request: Request, env: Env): Promise<Response> {
@@ -42,8 +42,9 @@ export async function createShop(request: Request, env: Env): Promise<Response> 
   const undoUser = () => fetch(`${base}/auth/v1/admin/users/${userId}`, { method: "DELETE", headers: svc });
 
   // 2) Shop
+  const referredBy = b.referred_by && /^[0-9a-f-]{36}$/i.test(String(b.referred_by)) ? String(b.referred_by) : null;
   const trial = new Date(Date.now() + Math.max(0, Number(b.trial_days) || 0) * 864e5).toISOString().slice(0, 10);
-  const sr = await rest("shops", { method: "POST", body: JSON.stringify({ name: String(b.name).trim(), code, area: b.area || "Takoradi", owner_name: b.owner_name || null, phone: b.phone || null, plan: b.plan, monthly_fee: Number(b.monthly_fee) || 0, paid_until: trial }) });
+  const sr = await rest("shops", { method: "POST", body: JSON.stringify({ name: String(b.name).trim(), code, area: b.area || "Takoradi", owner_name: b.owner_name || null, phone: b.phone || null, plan: b.plan, monthly_fee: Number(b.monthly_fee) || 0, paid_until: trial, ...(referredBy ? { referred_by: referredBy } : {}) }) });
   if (!sr.ok) { await undoUser(); const t = await sr.text(); return json({ error: t.includes("duplicate") ? `Shop code ${code} is already used` : `Could not create shop: ${t}` }, 400); }
   const [shop] = (await sr.json()) as { id: string }[];
 

@@ -6,9 +6,9 @@
 import { db, type Sale } from "../db/db";
 import { supabase } from "./supabase";
 
-type Row = Record<string, string | number | null | undefined>;
+export type Row = Record<string, string | number | null | undefined>;
 
-function toCsv(rows: Row[], cols: string[]) {
+export function toCsv(rows: Row[], cols: string[]) {
   const cell = (v: unknown) => {
     const s = v == null ? "" : String(v);
     // Stop spreadsheet formula injection (a product called "=HYPERLINK(...)") and quote when needed.
@@ -18,7 +18,7 @@ function toCsv(rows: Row[], cols: string[]) {
   return "\uFEFF" + [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\r\n");
 }
 
-function save(name: string, csv: string) {
+export function saveCsv(name: string, csv: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   a.download = name;
@@ -37,7 +37,7 @@ export async function exportProducts(shopName: string) {
     name: p.name, barcode: p.barcode ?? "", category: (p.category_id && cats.get(p.category_id)) || "", unit: p.unit ?? "",
     price: p.price, cost: p.cost, stock: p.stock, low_stock_alert: p.low_stock, active: p.active ? "yes" : "no",
   }));
-  save(`taadipos-${slug(shopName)}-products-${stamp()}.csv`, toCsv(rows, ["name", "barcode", "category", "unit", "price", "cost", "stock", "low_stock_alert", "active"]));
+  saveCsv(`taadipos-${slug(shopName)}-products-${stamp()}.csv`, toCsv(rows, ["name", "barcode", "category", "unit", "price", "cost", "stock", "low_stock_alert", "active"]));
   return rows.length;
 }
 
@@ -79,9 +79,9 @@ export async function exportSales(shopName: string, onProgress?: (n: number) => 
     ...when(s.created_at), receipt_no: s.receipt_no, status: s.status, product: i.name, qty: n(i.qty), price: n(i.price), cost: n(i.cost), line_total: n(i.line_total),
   })));
   const base = `taadipos-${slug(shopName)}`;
-  save(`${base}-sales-${stamp()}.csv`, toCsv(head, ["date", "time", "receipt_no", "staff", "payment", "items", "subtotal", "discount", "total", "paid", "change", "status", "void_reason", "uploaded"]));
+  saveCsv(`${base}-sales-${stamp()}.csv`, toCsv(head, ["date", "time", "receipt_no", "staff", "payment", "items", "subtotal", "discount", "total", "paid", "change", "status", "void_reason", "uploaded"]));
   // Give the browser a moment between the two downloads.
   await new Promise((r) => setTimeout(r, 600));
-  save(`${base}-sale-items-${stamp()}.csv`, toCsv(lines, ["date", "time", "receipt_no", "status", "product", "qty", "price", "cost", "line_total"]));
+  saveCsv(`${base}-sale-items-${stamp()}.csv`, toCsv(lines, ["date", "time", "receipt_no", "status", "product", "qty", "price", "cost", "line_total"]));
   return { sales: head.length, lines: lines.length };
 }
